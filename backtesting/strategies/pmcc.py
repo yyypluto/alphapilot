@@ -5,7 +5,8 @@ On QQQ:
 - Long leg: Buy 1-year LEAPS Call at Delta ~0.80. Roll when < 90 DTE.
 - Short leg: Sell 30-45 DTE Call at Delta ~0.20. Re-open upon expiration or breach.
 
-Capital requirement is ~20-30% of underlying (the LEAPS cost).
+The strategy uses either a fixed contract count or a simple capital budget so the
+backtest does not leave most of the portfolio idle.
 """
 
 import datetime as dt
@@ -36,7 +37,8 @@ class PMCCStrategy(Strategy):
         short_dte: int = 37,
         short_delta: float = 0.20,
         roll_threshold_dte: int = 90,
-        num_contracts: int = 1,
+        num_contracts: Optional[int] = None,
+        max_leaps_spend_fraction: float = 0.70,
     ):
         super().__init__(ticker=ticker, name="PMCC (LEAPS Diagonal)")
         self.leaps_dte = leaps_dte
@@ -45,9 +47,26 @@ class PMCCStrategy(Strategy):
         self.short_delta = short_delta
         self.roll_threshold_dte = roll_threshold_dte
         self.num_contracts = num_contracts
+        self.max_leaps_spend_fraction = max_leaps_spend_fraction
         self._leaps_position = None  # Track our long LEAPS
         self._short_position = None  # Track our short call
         self._last_short_open_date: Optional[dt.date] = None
+
+    def _resolve_contract_count(self, portfolio_cash: float, premium_per_share: float) -> int:
+        contract_cost = premium_per_share * 100
+        if contract_cost <= 0:
+            return 0
+
+        affordable = int(portfolio_cash // contract_cost)
+        if affordable <= 0:
+            return 0
+
+        if self.num_contracts is not None:
+            return min(self.num_contracts, affordable)
+
+        budget = portfolio_cash * self.max_leaps_spend_fraction
+        target_contracts = max(1, int(budget // contract_cost))
+        return min(target_contracts, affordable)
 
     def on_bar(
         self,
@@ -98,15 +117,14 @@ class PMCCStrategy(Strategy):
             )
             premium = BlackScholes.call_price(px, strike, T, rfr, sigma)
 
-            # Check if we can afford it
-            total_cost = premium * self.num_contracts * 100
-            if portfolio.cash < total_cost:
-                return  # Can't afford, skip
+            num_contracts = self._resolve_contract_count(portfolio.cash, premium)
+            if num_contracts <= 0:
+                return
 
             expiration = date + dt.timedelta(days=self.leaps_dte)
             portfolio.open_option(
                 self.ticker, "call", strike, expiration,
-                quantity=self.num_contracts,
+                quantity=num_contracts,
                 premium_per_share=premium,
                 date=date,
             )
@@ -174,7 +192,7 @@ class PMCCStrategy(Strategy):
             expiration = date + dt.timedelta(days=self.short_dte)
             portfolio.open_option(
                 self.ticker, "call", strike, expiration,
-                quantity=-self.num_contracts,
+                quantity=-abs(self._leaps_position.quantity),
                 premium_per_share=premium,
                 date=date,
             )

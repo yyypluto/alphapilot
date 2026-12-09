@@ -10,6 +10,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from backtesting.canary import calculate_canary_timeline, calculate_switch_comparison
+from backtesting.data import fetch_backtest_data
 from config import (
     ETF_INFO,
     INDICATOR_INFO,
@@ -21,11 +23,19 @@ from config import (
 )
 from db_manager import fetch_macro, fetch_market_daily
 from notifications import send_feishu_alert
-from utils import analyze_smh_qqq_rs, calculate_divergence_metrics, get_fear_and_greed, get_stock_data
+from services.market_state import calculate_market_state, get_state_config, get_all_state_configs
+from utils import (
+    analyze_smh_qqq_rs,
+    calculate_divergence_metrics,
+    get_fear_and_greed,
+    get_stock_data,
+    load_cached_stock_data,
+    save_market_data_cache,
+)
 from premium_calculator import render_premium_dashboard
 from services.option_scanner import OptionScanner
 
-DEBUG_LOG_PATH = "/Users/xiaoye/Projects/investing/.cursor/debug.log"
+DEBUG_LOG_PATH = str(Path(__file__).parent / ".cursor" / "debug.log")
 
 
 def _append_debug_log(payload: dict):
@@ -70,13 +80,16 @@ def _debug_healthcheck(tag: str) -> bool:
 
 
 #region agent log
-_append_debug_log({
-    "sessionId": "debug-session",
-    "runId": "pre-fix",
-    "hypothesisId": "H0",
-    "location": "app.py:module:init",
-    "message": "module loaded",
-})
+from ui.state import Keys as _Keys
+if not st.session_state.get(_Keys.DEBUG_INIT_DONE):
+    _append_debug_log({
+        "sessionId": "debug-session",
+        "runId": "pre-fix",
+        "hypothesisId": "H0",
+        "location": "app.py:module:init",
+        "message": "module loaded",
+    })
+    st.session_state[_Keys.DEBUG_INIT_DONE] = True
 #endregion
 
 # -----------------------------------------------------------------------------
@@ -84,433 +97,8 @@ _append_debug_log({
 # -----------------------------------------------------------------------------
 st.set_page_config(**PAGE_CONFIG)
 
-st.markdown(
-    """
-    <style>
-    /* ═══════════════════════════════════════════════════════════════════════
-       ALPHAPILOT - Soft Editorial Design System
-       A refined, paper-like light theme for comfortable reading
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    /* Google Fonts */
-    @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;1,400&family=Lato:wght@400;500;700&family=Source+Code+Pro:wght@400;500&display=swap');
-    
-    /* CSS Variables - Theme: Warm Paper / Editorial */
-    :root {
-        --bg-paper: #fbfbf8;
-        --bg-card: #ffffff;
-        --bg-sidebar: #f4f4f0;
-        
-        --text-primary: #1f2937;    /* Charcoal */
-        --text-secondary: #64748b;  /* Slate */
-        --text-accent: #8b5cf6;     /* Soft Violet */
-        
-        --accent-brand: #ea580c;    /* Burnt Orange */
-        --accent-gold: #fbbf24;     /* Warm Yellow */
-        
-        --status-success: #059669;  /* Emerald */
-        --status-success-bg: #ecfdf5;
-        --status-danger: #e11d48;   /* Rose */
-        --status-danger-bg: #fff1f2;
-        --status-warning: #d97706;  /* Amber */
-        --status-warning-bg: #fffbeb;
-        
-        --shadow-soft: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
-        --shadow-hover: 0 10px 25px -5px rgba(0, 0, 0, 0.1);
-        --border-subtle: #e2e8f0;
-    }
-    
-    /* Global Styles */
-    .stApp {
-        background-color: var(--bg-paper) !important;
-        background-image: radial-gradient(circle at 50% 0%, #fff7ed 0%, transparent 70%); /* Warm light top */
-        overflow-x: hidden;
-    }
-
-    /* Ambient Bokeh Animation */
-    .stApp::before {
-        content: "";
-        position: fixed;
-        top: -10%;
-        left: -10%;
-        width: 50%;
-        height: 50%;
-        background: radial-gradient(circle, rgba(234, 88, 12, 0.08) 0%, transparent 70%);
-        filter: blur(60px);
-        border-radius: 50%;
-        animation: float 20s infinite ease-in-out;
-        z-index: -1;
-        pointer-events: none;
-    }
-
-    .stApp::after {
-        content: "";
-        position: fixed;
-        bottom: -10%;
-        right: -10%;
-        width: 60%;
-        height: 60%;
-        background: radial-gradient(circle, rgba(5, 150, 105, 0.05) 0%, transparent 70%);
-        filter: blur(80px);
-        border-radius: 50%;
-        animation: float 25s infinite ease-in-out reverse;
-        z-index: -1;
-        pointer-events: none;
-    }
-    
-    /* Paper Grain Texture Overlay */
-    /* We use a simple repeating radial gradient pattern to simulate texture efficiently */
-    .app-texture {
-        position: fixed;
-        top: 0;
-        left: 0;
-        width: 100vw;
-        height: 100vh;
-        background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)' opacity='0.03'/%3E%3C/svg%3E");
-        pointer-events: none;
-        z-index: 9999; /* On top of everything to give texture */
-        opacity: 0.6;
-    }
-    
-    @keyframes float {
-        0% { transform: translate(0, 0) rotate(0deg); }
-        33% { transform: translate(30px, 50px) rotate(10deg); }
-        66% { transform: translate(-20px, 20px) rotate(-5deg); }
-        100% { transform: translate(0, 0) rotate(0deg); }
-    }
-    
-    .stApp > header {
-        background: transparent !important;
-    }
-    
-    /* Hide Streamlit branding */
-    #MainMenu, footer, header[data-testid="stHeader"] {
-        visibility: hidden;
-    }
-    
-    /* Typography */
-    html, body, [class*="css"] {
-        font-family: 'Lato', sans-serif !important;
-        color: var(--text-primary) !important;
-        line-height: 1.6;
-    }
-    
-    h1, h2, h3, .stTitle {
-        font-family: 'Playfair Display', serif !important;
-        color: var(--text-primary) !important;
-        font-weight: 600 !important;
-        letter-spacing: -0.02em;
-    }
-    
-    h1 {
-        font-size: 3rem !important;
-        margin-bottom: 0.5rem !important;
-        color: #111827 !important;
-    }
-    
-    h2 {
-        font-size: 1.8rem !important;
-        margin-top: 2rem !important;
-        padding-bottom: 0.5rem;
-        border-bottom: 1px solid var(--border-subtle);
-    }
-    
-    h3 {
-        font-size: 1.3rem !important;
-        font-weight: 500 !important;
-        color: var(--text-secondary) !important;
-    }
-    
-    /* Helper classes */
-    .stCaption {
-        font-family: 'Playfair Display', serif !important;
-        font-style: italic;
-        color: var(--text-secondary) !important;
-        font-size: 1rem !important;
-    }
-    
-    /* ═══════════════════════════════════════════════════════════════════════
-       METRIC CARDS - Clean Editorial Style
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    div[data-testid="stMetric"] {
-        background: var(--bg-card) !important;
-        border: 1px solid var(--border-subtle) !important;
-        border-radius: 16px !important;
-        padding: 1.5rem !important;
-        box-shadow: var(--shadow-soft) !important;
-        transition: transform 0.2s ease, box-shadow 0.2s ease;
-    }
-    
-    div[data-testid="stMetric"]:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--shadow-hover) !important;
-        border-color: #cbd5e1 !important;
-    }
-    
-    div[data-testid="stMetric"] label {
-        color: var(--text-secondary) !important;
-        font-size: 0.8rem !important;
-        font-weight: 700 !important;
-        text-transform: uppercase;
-        letter-spacing: 0.05em;
-    }
-    
-    div[data-testid="stMetric"] [data-testid="stMetricValue"] {
-        font-family: 'Playfair Display', serif !important;
-        font-size: 2.2rem !important;
-        color: var(--text-primary) !important;
-        font-weight: 600 !important;
-    }
-    
-    div[data-testid="stMetric"] [data-testid="stMetricDelta"] {
-        font-family: 'Lato', sans-serif !important;
-        font-weight: 600 !important;
-        background: var(--bg-paper);
-        padding: 2px 8px;
-        border-radius: 12px;
-        font-size: 0.9rem !important;
-    }
-    
-    /* ═══════════════════════════════════════════════════════════════════════
-       DATA TABLES - Minimal & Clean (Light Theme Override)
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    .stDataFrame {
-        border-radius: 16px !important;
-        overflow: hidden !important;
-        box-shadow: var(--shadow-soft);
-        border: 1px solid var(--border-subtle);
-        background: var(--bg-card);
-    }
-    
-    .stDataFrame [data-testid="stDataFrameContainer"] {
-        border: none !important;
-    }
-    
-    /* Force light theme for dataframe */
-    .stDataFrame [data-testid="stDataFrameContainer"] > div,
-    .stDataFrame iframe,
-    .stDataFrame [class*="glide-data-grid"],
-    [data-testid="stDataFrame"] > div > div {
-        background-color: #ffffff !important;
-    }
-    
-    /* Table header cells */
-    .stDataFrame th,
-    [data-testid="stDataFrame"] th,
-    .dvn-scroller [role="columnheader"],
-    .glideDataEditor [role="columnheader"] {
-        background-color: #f8fafc !important;
-        color: #64748b !important;
-        font-family: 'Lato', sans-serif !important;
-        font-weight: 700 !important;
-        text-transform: uppercase;
-        font-size: 0.75rem !important;
-        letter-spacing: 0.05em;
-        border-bottom: 1px solid #e2e8f0 !important;
-    }
-    
-    /* Table body cells */
-    .stDataFrame td,
-    [data-testid="stDataFrame"] td,
-    .dvn-scroller [role="gridcell"],
-    .glideDataEditor [role="gridcell"] {
-        background-color: #ffffff !important;
-        font-family: 'Source Code Pro', monospace !important;
-        color: #1f2937 !important;
-        font-size: 0.9rem !important;
-        border-bottom: 1px solid #f1f5f9 !important;
-    }
-    
-    /* Row hover effect */
-    .dvn-scroller [role="row"]:hover [role="gridcell"],
-    .glideDataEditor [role="row"]:hover [role="gridcell"] {
-        background-color: #f8fafc !important;
-    }
-    
-    /* Selected cell */
-    .dvn-scroller [role="gridcell"][aria-selected="true"],
-    .glideDataEditor [role="gridcell"][aria-selected="true"] {
-        background-color: #eff6ff !important;
-    }
-    
-    /* ═══════════════════════════════════════════════════════════════════════
-       UI ELEMENTS
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    /* Tabs */
-    .stTabs [data-baseweb="tab-list"] {
-        background: transparent !important;
-        gap: 2rem;
-        border-bottom: 1px solid var(--border-subtle);
-        padding-bottom: 0px;
-    }
-    
-    .stTabs [data-baseweb="tab"] {
-        background: transparent !important;
-        color: var(--text-secondary) !important;
-        font-family: 'Lato', sans-serif !important;
-        font-weight: 600 !important;
-        font-size: 1rem !important;
-        padding: 0.5rem 0 !important;
-        border: none !important;
-    }
-    
-    .stTabs [aria-selected="true"] {
-        color: var(--accent-brand) !important;
-        border-bottom: 2px solid var(--accent-brand) !important;
-    }
-    
-    /* Buttons */
-    .stButton > button {
-        background-color: var(--text-primary) !important;
-        color: white !important;
-        border-radius: 30px !important;
-        padding: 0.5rem 2rem !important;
-        font-weight: 600 !important;
-        border: none !important;
-        box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
-        transition: all 0.2s;
-    }
-    
-    .stButton > button:hover {
-        background-color: var(--accent-brand) !important;
-        transform: translateY(-1px);
-        box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
-    }
-    
-    /* ═══════════════════════════════════════════════════════════════════════
-       SIDEBAR & INPUTS (Soft Editorial)
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    [data-testid="stSidebar"] {
-        background-color: #f8fafc !important; /* Cool grey tint for contrast */
-        border-right: 1px solid var(--border-subtle) !important;
-    }
-    
-    [data-testid="stSidebar"] h1, [data-testid="stSidebar"] h2, [data-testid="stSidebar"] h3 {
-        color: var(--text-primary) !important;
-        font-family: 'Playfair Display', serif !important;
-    }
-    
-    /* Input Fields */
-    .stSelectbox > div > div {
-        background-color: #ffffff !important;
-        border-radius: 12px !important;
-        border: 1px solid var(--border-subtle) !important;
-        color: var(--text-primary) !important;
-        box-shadow: 0 1px 2px rgba(0,0,0,0.05) !important;
-    }
-    
-    .stMultiSelect > div > div {
-        background-color: #ffffff !important;
-        border-radius: 12px !important;
-        border: 1px solid var(--border-subtle) !important;
-    }
-    
-    /* Expanders in Sidebar */
-    [data-testid="stSidebar"] .streamlit-expanderHeader {
-        background-color: transparent !important;
-        border: none !important;
-        font-weight: 600 !important;
-        color: var(--text-secondary) !important;
-    }
-    
-    [data-testid="stSidebar"] .streamlit-expanderContent {
-        background-color: transparent !important;
-        border: none !important;
-    }
-    
-    /* Expanders (Global / Main) */
-    .stMain .streamlit-expanderHeader {
-        background-color: var(--bg-card) !important;
-        border-radius: 12px !important;
-        border: 1px solid var(--border-subtle) !important;
-        box-shadow: var(--shadow-soft);
-    }
-    
-    .stMain .streamlit-expanderContent {
-        background-color: var(--bg-card) !important; /* White card for content */
-        border: 1px solid var(--border-subtle) !important;
-        border-top: none !important;
-        border-radius: 0 0 12px 12px !important;
-    }
-
-    /* Plotly Container */
-    .stPlotlyChart {
-        background: var(--bg-card) !important;
-        border-radius: 16px !important;
-        box-shadow: var(--shadow-soft) !important;
-        padding: 1rem;
-        border: 1px solid var(--border-subtle);
-    }
-    
-    /* ═══════════════════════════════════════════════════════════════════════
-       DIVIDERS
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    </style>
-    """,
-    unsafe_allow_html=True,
-)
-
-# Inject Custom CSS for Radio Pills Separation (better placed here)
-st.markdown(
-    """
-    <style>
-    /* ═══════════════════════════════════════════════════════════════════════
-       RADIO BUTTONS AS PILLS (Horizontal) - Re-injected
-    ═══════════════════════════════════════════════════════════════════════ */
-    
-    /* Container */
-    div[role="radiogroup"][aria-orientation="horizontal"] {
-        background: var(--bg-card);
-        padding: 8px;
-        border-radius: 100px; /* Pillow shape */
-        border: 1px solid var(--border-subtle);
-        box-shadow: var(--shadow-soft);
-        display: inline-flex;
-        gap: 8px;
-        flex-wrap: wrap;
-        margin-bottom: 1.5rem;
-    }
-    
-    /* Individual Options */
-    div[role="radiogroup"][aria-orientation="horizontal"] label {
-        background: transparent !important;
-        border-radius: 40px !important;
-        padding: 0.5rem 1.5rem !important;
-        border: 1px solid transparent !important;
-        font-family: 'Lato', sans-serif !important;
-        font-weight: 600 !important;
-        cursor: pointer;
-        transition: all 0.2s ease;
-        margin-right: 0px !important;
-    }
-    
-    div[role="radiogroup"][aria-orientation="horizontal"] label:hover {
-        background: var(--bg-paper) !important;
-        color: var(--accent-brand) !important;
-        transform: translateY(-1px);
-    }
-    
-    /* Active State Handling (Streamlit specific) 
-       Streamlit adds a background to the checked div. We override to make it look like a pill.
-    */
-    div[role="radiogroup"][aria-orientation="horizontal"] label[data-baseweb="radio"] > div:first-child {
-        display: none !important; /* Hide circle */
-    }
-    
-    /* Target the selected element text wrapper if possible. 
-       Streamlit's DOM for radios changes often. 
-       We will rely on visual check. 
-       Usually the selected label text gets bolded. */
-       
-    </style>
-    """,
-    unsafe_allow_html=True
-)
+from ui.theme import inject_theme
+inject_theme()
 
 
 # -----------------------------------------------------------------------------
@@ -552,13 +140,13 @@ def render_etf_stats(df: pd.DataFrame):
         rsi_color = "#059669"
     
     # Build HTML with single-line styles to avoid rendering issues
-    container_style = "display:flex;gap:1.5rem;align-items:center;margin-bottom:0.5rem;background:#ffffff;padding:1rem 1.5rem;border-radius:16px;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);border:1px solid #f1f5f9;"
+    container_style = "display:flex;gap:1.5rem;align-items:center;margin-bottom:0.5rem;background:#ffffff;padding:1rem 1.5rem;border-radius:12px;border:1px solid #f1f5f9;box-shadow:0 4px 6px -1px rgba(0,0,0,0.05);"
     label_style = "font-size:0.8rem;color:#64748b;font-weight:600;text-transform:uppercase;"
-    price_style = "font-family:'Source Code Pro',monospace;font-size:1.5rem;font-weight:600;color:#1f2937;"
-    divider_style = "border-left:1px solid #e2e8f0;height:40px;"
+    price_style = "font-family:'Source Code Pro','SFMono-Regular',monospace;font-size:1.5rem;font-weight:600;color:#1f2937;"
+    divider_style = "border-left:1px solid #f1f5f9;height:40px;"
     change_style = f"font-family:'Source Code Pro',monospace;font-size:1.1rem;font-weight:600;background-color:{change_bg};color:{change_color};padding:4px 12px;border-radius:8px;display:inline-block;margin-top:2px;"
     rsi_container_style = "display:flex;align-items:center;gap:8px;margin-top:2px;"
-    rsi_value_style = "font-family:'Source Code Pro',monospace;font-size:1.1rem;font-weight:600;color:#1f2937;"
+    rsi_value_style = "font-family:'Source Code Pro','SFMono-Regular',monospace;font-size:1.1rem;font-weight:600;color:#1f2937;"
     rsi_badge_style = f"font-size:0.75rem;background:{rsi_color}15;color:{rsi_color};padding:2px 8px;border-radius:12px;font-weight:600;"
     
     return f'<div style="{container_style}"><div><div style="{label_style}">Latest Price</div><div style="{price_style}">${price:.2f}</div></div><div style="{divider_style}"></div><div><div style="{label_style}">Daily Change</div><div style="{change_style}">{arrow} {sign}{change:.2f} ({sign}{pct_change:.2f}%)</div></div><div style="{divider_style}"></div><div><div style="{label_style}">RSI (14)</div><div style="{rsi_container_style}"><span style="{rsi_value_style}">{rsi:.1f}</span><span style="{rsi_badge_style}">{rsi_status}</span></div></div></div>'
@@ -810,13 +398,83 @@ def _daterange_start(time_range: str) -> dt.date:
     return today - dt.timedelta(days=365 * 2)
 
 
-def load_market_data(time_range: str):
-    start_date = _daterange_start(time_range)
-    tickers = sorted(set(TARGET_ETFS + MACRO_TICKERS + L1_TICKERS))
+def _load_portfolio_tickers() -> tuple[List[str], bool]:
+    store = None
+    try:
+        from portfolio_ledger.store import LedgerStore
+        from portfolio_ledger.market_data import portfolio_tickers as _pl_tickers
 
+        store = LedgerStore()
+        tickers = [t for t in _pl_tickers(store) if not t.endswith((".SH", ".SZ"))]
+        return tickers, False
+    except Exception:
+        return [], True
+    finally:
+        close = getattr(store, "close", None)
+        if callable(close):
+            close()
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _fetch_market_daily_cached(tickers_tuple: tuple[str, ...], start: str) -> pd.DataFrame:
+    return fetch_market_daily(list(tickers_tuple), start=start)
+
+
+def _load_local_market_snapshot(tickers_tuple: tuple[str, ...], period: str) -> Dict[str, pd.DataFrame]:
+    cached = load_cached_stock_data(list(tickers_tuple), period)
+    if not cached:
+        return {}
+    return {
+        ticker: ensure_indicators(frame.copy())
+        for ticker, frame in cached.items()
+        if frame is not None and not frame.empty
+    }
+
+
+def _get_stock_data_force_refresh(tickers: List[str], period: str) -> Dict[str, pd.DataFrame]:
+    try:
+        return get_stock_data(tickers, period=period, force_refresh=True)
+    except TypeError as exc:
+        if "force_refresh" not in str(exc):
+            raise
+        return get_stock_data(tickers, period=period)
+
+
+def _stock_from_market_daily(market_df: Optional[pd.DataFrame]) -> Dict[str, pd.DataFrame]:
+    if market_df is None or market_df.empty:
+        return {}
+    market_df = market_df.copy()
+    market_df["date"] = pd.to_datetime(market_df["date"])
     stock_data: Dict[str, pd.DataFrame] = {}
-    pivot_close = None
-    source = "db"
+    for ticker in market_df["ticker"].unique():
+        sub = market_df[market_df["ticker"] == ticker].sort_values("date")
+        df = pd.DataFrame(index=sub["date"].values)
+        df["Close"] = sub["close"].values
+        if "open" in sub.columns:
+            df["Open"] = sub["open"].values
+        if "high" in sub.columns:
+            df["High"] = sub["high"].values
+        if "low" in sub.columns:
+            df["Low"] = sub["low"].values
+        if "volume" in sub.columns:
+            df["Volume"] = sub["volume"].values
+        if "rsi_14" in sub.columns:
+            df["RSI"] = sub["rsi_14"].values
+        if "ma200_dist_pct" in sub.columns:
+            df["Dist_MA200_Pct"] = sub["ma200_dist_pct"].values
+        stock_data[ticker] = ensure_indicators(df.dropna(subset=["Close"]))
+    return stock_data
+
+
+def load_market_data(time_range: str, refresh: bool = False):
+    start_date = _daterange_start(time_range)
+    portfolio_tickers, portfolio_ticker_error = _load_portfolio_tickers()
+    tickers = sorted(set(TARGET_ETFS + MACRO_TICKERS + L1_TICKERS + portfolio_tickers))
+    tickers_tuple = tuple(tickers)
+
+    stock_data = _load_local_market_snapshot(tickers_tuple, time_range)
+    pivot_close = build_pivot_from_stock(stock_data, tickers)
+    source = "LOCAL SNAPSHOT"
 
     #region agent log
     _append_debug_log({
@@ -827,67 +485,104 @@ def load_market_data(time_range: str):
         "message": "load_market_data start",
         "data": {
             "time_range": time_range,
+            "refresh": refresh,
             "start_date": start_date.isoformat(),
-            "ticker_count": len(tickers)
+            "ticker_count": len(tickers),
+            "local_ticker_count": len(stock_data),
         },
     })
     #endregion
 
-    market_df = fetch_market_daily(tickers, start=start_date.isoformat())
-    if market_df is not None and not market_df.empty:
-        market_df["date"] = pd.to_datetime(market_df["date"])
-        pivot_close = market_df.pivot(index="date", columns="ticker", values="close").sort_index()
-        for t in market_df["ticker"].unique():
-            sub = market_df[market_df["ticker"] == t].sort_values("date")
-            df = pd.DataFrame(index=sub["date"].values)
-            df["Close"] = sub["close"].values
-            if "rsi_14" in sub.columns:
-                df["RSI"] = sub["rsi_14"].values
-            if "ma200_dist_pct" in sub.columns:
-                df["Dist_MA200_Pct"] = sub["ma200_dist_pct"].values
-            before_drop = len(df)
-            close_notnull = df["Close"].notna().sum()
-            df = ensure_indicators(df.dropna(subset=["Close"]))
-            stock_data[t] = df
-            #region agent log
-            _append_debug_log({
-                "sessionId": "debug-session",
-                "runId": "pre-fix",
-                "hypothesisId": "H1",
-                "location": "app.py:load_market_data:per_ticker",
-                "message": "per ticker stats after db fetch",
-                "data": {
-                    "ticker": t,
-                    "rows_before_drop": before_drop,
-                    "close_notnull": close_notnull,
-                    "rows_after_drop": len(df),
-                },
-            })
-            #endregion
+    if not refresh:
+        if portfolio_ticker_error:
+            st.warning("持仓标的列表读取失败，本次先加载固定观察列表；刷新时会自动重试。")
+        missing_after_load = [t for t in tickers if t not in stock_data or stock_data[t] is None or stock_data[t].empty]
+        _append_debug_log({
+            "sessionId": "debug-session",
+            "runId": "pre-fix",
+            "hypothesisId": "H2",
+            "location": "app.py:load_market_data:end",
+            "message": "load_market_data end",
+            "data": {
+                "source": source,
+                "stock_data_keys": list(stock_data.keys()),
+                "missing_tickers": missing_after_load,
+                "pivot_close_present": pivot_close is not None,
+            },
+        })
+        return stock_data, pivot_close, source
 
-    #region agent log
-    _append_debug_log({
-        "sessionId": "debug-session",
-        "runId": "pre-fix",
-        "hypothesisId": "H1",
-        "location": "app.py:load_market_data:post_db",
-        "message": "after db fetch",
-        "data": {
-            "market_rows": len(market_df) if market_df is not None else 0,
-            "pivot_close_rows": 0 if pivot_close is None else pivot_close.shape[0],
-            "pivot_close_cols": 0 if pivot_close is None else pivot_close.shape[1],
-        },
-    })
-    #endregion
+    old_stock_data = {ticker: frame.copy() for ticker, frame in stock_data.items()}
+    old_pivot_close = pivot_close
 
-    latest_db = pivot_close.index.max().date() if pivot_close is not None else None
-    today = dt.date.today()
-    if pivot_close is None or latest_db is None or (today - latest_db).days > 2:
-        source = "api"
-        stock_data = get_stock_data(tickers, period=time_range)
-        for k, v in list(stock_data.items()):
-            stock_data[k] = ensure_indicators(v)
-        pivot_close = None
+    try:
+        market_df = _fetch_market_daily_cached(tickers_tuple, start_date.isoformat())
+        db_data = _stock_from_market_daily(market_df)
+        stock_data.update(db_data)
+
+        #region agent log
+        _append_debug_log({
+            "sessionId": "debug-session",
+            "runId": "pre-fix",
+            "hypothesisId": "H1",
+            "location": "app.py:load_market_data:post_db",
+            "message": "after db fetch",
+            "data": {
+                "market_rows": len(market_df) if market_df is not None else 0,
+                "db_ticker_count": len(db_data),
+            },
+        })
+        #endregion
+
+        today = dt.date.today()
+        stale_tickers = []
+        for ticker, frame in stock_data.items():
+            latest_value = pd.to_datetime(frame.index, errors="coerce").max()
+            if pd.isna(latest_value) or (today - latest_value.date()).days > 2:
+                stale_tickers.append(ticker)
+
+        missing_tickers = [ticker for ticker in tickers if ticker not in stock_data]
+        api_tickers = [ticker for ticker in tickers if ticker in missing_tickers or ticker in stale_tickers]
+        api_data = _get_stock_data_force_refresh(api_tickers, time_range) if api_tickers else {}
+        api_success_tickers = []
+        for ticker in api_tickers:
+            api_df = api_data.get(ticker)
+            if api_df is None or api_df.empty:
+                continue
+            stock_data[ticker] = ensure_indicators(api_df.copy())
+            api_success_tickers.append(ticker)
+
+        for ticker, frame in stock_data.items():
+            if frame is not None and not frame.empty:
+                save_market_data_cache(ticker, time_range, frame)
+
+        stale_fallback_tickers = [
+            ticker for ticker in stale_tickers if ticker not in api_success_tickers
+        ]
+        pivot_close = build_pivot_from_stock(stock_data, tickers)
+        source_parts = []
+        if stock_data:
+            source_parts.append("LOCAL")
+        if db_data:
+            source_parts.append("DB")
+        if api_success_tickers:
+            source_parts.append("API")
+        source = " + ".join(dict.fromkeys(source_parts)) or "LOCAL SNAPSHOT"
+        if stale_fallback_tickers:
+            source += "（含旧数据）"
+
+        if portfolio_ticker_error:
+            st.warning("持仓标的列表读取失败，本次先加载固定观察列表；刷新时会自动重试。")
+        if stale_fallback_tickers:
+            st.warning(
+                "以下标的实时补抓失败，暂时保留本地旧数据："
+                + ", ".join(stale_fallback_tickers)
+            )
+    except Exception as exc:
+        stock_data = old_stock_data
+        pivot_close = old_pivot_close
+        source = "LOCAL SNAPSHOT（刷新失败）"
+        st.warning(f"刷新失败，已保留本地旧快照：{type(exc).__name__}")
 
     missing_after_load = [t for t in tickers if t not in stock_data or stock_data[t] is None or stock_data[t].empty]
     #region agent log
@@ -920,6 +615,25 @@ def build_pivot_from_stock(stock_data: dict, tickers: List[str]) -> Optional[pd.
     return pd.concat(frames, axis=1)
 
 
+@st.cache_data(ttl=3600)
+def load_canary_research(years: int = 20):
+    try:
+        data = fetch_backtest_data(
+            tickers=["QQQ", "SOXX"],
+            years=years,
+            cache_name=f"app_canary_switch_{years}y",
+            provider="yfinance",
+        )
+    except Exception as exc:
+        return pd.DataFrame(), pd.DataFrame(), str(exc)
+
+    qqq = pd.DataFrame({"Close": data["QQQ"]}).dropna()
+    soxx = pd.DataFrame({"Close": data["SOXX"]}).dropna()
+    signals, summary = calculate_switch_comparison(qqq, soxx)
+    return signals, summary, None
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
 def load_macro():
     macro_df = fetch_macro()
     if macro_df is None or macro_df.empty:
@@ -931,7 +645,7 @@ def load_macro():
 # -----------------------------------------------------------------------------
 # Main
 # -----------------------------------------------------------------------------
-# Custom Plotly theme - Soft Editorial
+# Custom Plotly theme - Soft Editorial (light)
 ALPHAPILOT_PLOTLY_TEMPLATE = {
     "layout": {
         "paper_bgcolor": "rgba(0,0,0,0)",
@@ -940,12 +654,12 @@ ALPHAPILOT_PLOTLY_TEMPLATE = {
         "title": {"font": {"family": "Playfair Display, serif", "color": "#1f2937", "size": 20}},
         "xaxis": {
             "gridcolor": "#f1f5f9",
-            "linecolor": "#e2e8f0",
+            "linecolor": "#f1f5f9",
             "tickfont": {"color": "#64748b"},
         },
         "yaxis": {
             "gridcolor": "#f1f5f9",
-            "linecolor": "#e2e8f0",
+            "linecolor": "#f1f5f9",
             "tickfont": {"color": "#64748b"},
         },
         "colorway": ["#ea580c", "#059669", "#3b82f6", "#8b5cf6", "#e11d48", "#f59e0b"],
@@ -957,21 +671,33 @@ def main():
     # Inject grain texture
     st.markdown('<div class="app-texture"></div>', unsafe_allow_html=True)
 
-    # Premium header - Clean Editorial
     st.markdown(
         '''
-        <div style="text-align: center; padding: 2rem 0 1rem 0;">
-            <div style="font-family: 'Playfair Display', serif; font-size: 1.2rem; color: #ea580c; font-style: italic;">
-                The Engineer's Wealth Journal
-            </div>
-            <div style="font-size: 3.5rem; color: #1f2937; font-weight: 700; margin-top: -10px;">
-                AlphaPilot
-            </div>
-            <hr style="width: 50px; border-top: 3px solid #ea580c; margin: 1rem auto; opacity: 1;">
+        <div class="ap-header">
+            <div class="ap-header-badge">LIVE · MARKET INTELLIGENCE</div>
+            <div class="ap-header-title">AlphaPilot</div>
+            <div class="ap-header-sub">The Engineer&apos;s Market Intelligence Terminal</div>
+            <div class="ap-header-rule"></div>
         </div>
         ''',
         unsafe_allow_html=True
     )
+
+    workspace_options = ["TODAY", "TECHNICAL", "MACRO", "ARBITRAGE", "BACKTEST", "DIVLOWVOL", "PORTFOLIO"]
+    if "main_workspace" not in st.session_state:
+        st.session_state["main_workspace"] = "TODAY"
+    active_workspace = st.segmented_control(
+        "Workspace",
+        workspace_options,
+        key="main_workspace",
+        label_visibility="collapsed",
+        width="stretch",
+    ) or "TODAY"
+
+    if active_workspace == "TODAY":
+        from personal_advisor.streamlit_view import render_today
+        render_today()
+        return
 
     # Debug healthcheck ensures log file is created early
     _debug_healthcheck("main_entry")
@@ -979,66 +705,26 @@ def main():
     # Sidebar
     st.sidebar.header("⚙️ 驾驶舱设置")
     time_range = st.sidebar.radio("时间范围", TIME_RANGES, index=1)
-    if st.sidebar.button("🔄 刷新数据"):
-        st.cache_data.clear()
-        st.rerun()
+    refresh_requested = st.sidebar.button("🔄 刷新数据")
 
     with st.spinner("正在读取数据..."):
-        stock_data, pivot_close, source = load_market_data(time_range)
-        macro_df = load_macro()
+        stock_data, pivot_close, source = load_market_data(time_range, refresh=refresh_requested)
+        macro_df = load_macro() if refresh_requested else None
         rs_df, rs_signal = analyze_smh_qqq_rs(stock_data)
 
     st.sidebar.caption(f"📊 数据源: {source.upper()}")
 
     if not stock_data:
-        st.error("无法获取数据（数据库缺失且 API 失败）。")
+        if refresh_requested:
+            st.error("刷新未获得可用行情，且当前没有本地快照，请稍后重试。")
+        else:
+            st.info("暂无本地行情快照，请点击左侧“刷新数据”。首次刷新完成后，再次打开将直接读取本地数据。")
         return
 
     # -------------------------------------------------------------------------
     # 计算当前市场状态 (用于 Option Alpha Lab)
     # -------------------------------------------------------------------------
-    def _calculate_market_state(stock_data: dict, pivot_close) -> int:
-        """
-        计算当前市场状态
-        0 = Attack (进攻), 1 = Defense (防御), 2 = Escape (撤退)
-        """
-        try:
-            qqq_df = stock_data.get("QQQ")
-            soxx_df = stock_data.get("SOXX")
-            
-            if qqq_df is None or soxx_df is None or qqq_df.empty or soxx_df.empty:
-                return 0  # 默认进攻模式
-            
-            # 计算背离指标
-            div_df = calculate_divergence_metrics(qqq_df, soxx_df, window=60)
-            if div_df is None or div_df.empty:
-                return 0
-            
-            latest = div_df.iloc[-1]
-            signal = latest.get("Divergence_Signal", "🟢 趋势健康")
-            
-            # 检查股债双杀风险
-            bonds_crash_risk = False
-            if pivot_close is not None and "TLT" in pivot_close.columns and "QQQ" in pivot_close.columns:
-                df_corr = pivot_close[["TLT", "QQQ"]].dropna().tail(60)
-                if len(df_corr) >= 20:
-                    corr_tlt_qqq = df_corr["TLT"].pct_change().corr(df_corr["QQQ"].pct_change())
-                    tlt_dd_20 = df_corr["TLT"].iloc[-1] / df_corr["TLT"].rolling(20, min_periods=5).max().iloc[-1] - 1
-                    if pd.notna(corr_tlt_qqq) and pd.notna(tlt_dd_20):
-                        bonds_crash_risk = (corr_tlt_qqq > 0) and (tlt_dd_20 < -0.05)
-            
-            # 状态判断
-            if ("🔴" in str(signal)) or bonds_crash_risk:
-                return 2  # Escape Mode
-            elif "🟠" in str(signal):
-                return 1  # Defense Mode
-            else:
-                return 0  # Attack Mode
-                
-        except Exception:
-            return 0  # 默认进攻模式
-    
-    current_market_state = _calculate_market_state(stock_data, pivot_close)
+    current_market_state = calculate_market_state(stock_data, pivot_close)
     
     # 渲染 Option Alpha Lab (侧边栏)
     render_option_alpha_lab(current_market_state)
@@ -1055,7 +741,7 @@ def main():
             if not valid.empty:
                 fng_score = valid.iloc[-1]["fear_greed_index"]
                 fng_label = "DB"
-        if fng_score is None:
+        if fng_score is None and refresh_requested:
             fng_score, fng_label = get_fear_and_greed()
         if fng_score is not None:
             delta_color = "off"
@@ -1081,8 +767,8 @@ def main():
             if not vix_df.empty:
                 vix_val = vix_df.iloc[-1]["Close"]
                 vix_series = vix_df["Close"]
-        else:
-            api_vix = get_stock_data(["^VIX"], period="6mo")
+        elif refresh_requested:
+            api_vix = _get_stock_data_force_refresh(["^VIX"], period="6mo")
             if api_vix.get("^VIX") is not None:
                 vix_df = api_vix["^VIX"]
                 vix_val = vix_df.iloc[-1]["Close"]
@@ -1112,8 +798,8 @@ def main():
             if not tnx_df.empty:
                 tnx_val = tnx_df.iloc[-1]["Close"]
                 tnx_series = tnx_df["Close"]
-        else:
-            api_tnx = get_stock_data(["^TNX"], period="6mo")
+        elif refresh_requested:
+            api_tnx = _get_stock_data_force_refresh(["^TNX"], period="6mo")
             if api_tnx.get("^TNX") is not None:
                 tnx_df = api_tnx["^TNX"]
                 tnx_val = tnx_df.iloc[-1]["Close"]
@@ -1176,10 +862,9 @@ def main():
 
     st.divider()
 
-    # Tabs
-    tab1, tab2, tab3, tab4 = st.tabs(["🔍 深度技术分析", "🧠 宏观/L1 分析", "🌏 跨境搬砖", "📈 回测实验室"])
-
-    with tab1:
+    # Render only the selected workspace. st.tabs executes every tab on each rerun,
+    # which makes a normal page open pay for macro, backtest, and portfolio work.
+    if active_workspace == "TECHNICAL":
         st.subheader("📊 所有标的技术分析")
         st.caption("点击展开查看各标的详细技术图表")
         
@@ -1201,8 +886,8 @@ def main():
         etf_df = stock_data.get(etf_ticker)
         
         # Fallback fetch if needed
-        if etf_df is None or not all(c in etf_df.columns for c in ["Open","High","Low","Close"]):
-            api_detail = get_stock_data([etf_ticker], period=time_range)
+        if refresh_requested and (etf_df is None or not all(c in etf_df.columns for c in ["Open","High","Low","Close"])):
+            api_detail = _get_stock_data_force_refresh([etf_ticker], period=time_range)
             etf_df = api_detail.get(etf_ticker)
             
         # 3. Content Card with Animation
@@ -1222,7 +907,7 @@ def main():
                 import re
                 desc_html = re.sub(r'\*\*(.+?)\*\*', r'<strong>\1</strong>', info['desc'])
                 st.markdown(f"""
-                <div style="background:var(--bg-paper); padding:1rem; border-radius:12px; border:1px solid var(--border-subtle); margin-bottom:1.5rem;">
+                <div style="background:var(--ap-bg-card); padding:1rem; border-radius:12px; border:1px solid var(--ap-border); margin-bottom:1.5rem;">
                     <div style="font-style:italic; margin-bottom:0.5rem;">{desc_html}</div>
                     <div style="display:flex; gap:10px; font-size:0.9rem;">
                         <span style="background:#ecfdf5; color:#059669; padding:2px 8px; border-radius:6px; font-weight:600;">🎯 {info['strategy']}</span>
@@ -1270,8 +955,8 @@ def main():
                 legend=dict(orientation="h", y=1.02),
                 margin=dict(l=10, r=10, t=30, b=10),
             )
-            fig.update_xaxes(gridcolor="#f1f5f9", linecolor="#e2e8f0")
-            fig.update_yaxes(gridcolor="#f1f5f9", linecolor="#e2e8f0")
+            fig.update_xaxes(gridcolor="#f1f5f9", linecolor="#f1f5f9")
+            fig.update_yaxes(gridcolor="#f1f5f9", linecolor="#f1f5f9")
             st.plotly_chart(fig, use_container_width=True)
         else:
             st.warning(f"⚠️ {etf_ticker} 数据不可用")
@@ -1286,7 +971,7 @@ def main():
             st.markdown("</div>", unsafe_allow_html=True)
 
     # Macro / L1
-    with tab2:
+    if active_workspace == "MACRO":
         if pivot_close is None:
             pivot_close = build_pivot_from_stock(stock_data, L1_TICKERS)
         if pivot_close is not None:
@@ -1459,9 +1144,10 @@ def main():
                         }
 
                         # 任意状态切换时通知（按交易日去重，避免刷屏）
-                        prev_state = st.session_state.get("_prev_ai_div_state")
+                        from ui.state import Keys
+                        prev_state = st.session_state.get(Keys.MS_PREV_STATE)
                         if prev_state is None:
-                            st.session_state["_prev_ai_div_state"] = current_state
+                            st.session_state[Keys.MS_PREV_STATE] = current_state
                         else:
                             if enable_feishu and current_state != prev_state:
                                 # 交易日：尽量使用 div_df 的最新日期（更贴近数据），否则用本地日期兜底
@@ -1475,33 +1161,33 @@ def main():
                                     trade_day = dt.date.today().isoformat()
 
                                 dedup_key = f"{trade_day}:{prev_state}->{current_state}"
-                                sent_keys = st.session_state.get("_feishu_sent_transition_keys", set())
+                                sent_keys = st.session_state.get(Keys.MS_FEISHU_SENT, set())
 
                                 # session_state 里可能已有非 set 的脏值，做一次保护
                                 if not isinstance(sent_keys, set):
                                     sent_keys = set()
 
                                 if dedup_key in sent_keys:
-                                    st.session_state["_prev_ai_div_state"] = current_state
-                                    return
+                                    # 已经在本交易日发过同向提醒，跳过推送但继续渲染剩余 tab
+                                    st.session_state[Keys.MS_PREV_STATE] = current_state
+                                else:
+                                    title = f"AI 状态机切换：Stage {prev_state} → Stage {current_state}"
+                                    details = [
+                                        f"Divergence: {signal}",
+                                    ]
+                                    try:
+                                        if pd.notna(qqq_dd) and pd.notna(soxx_dd):
+                                            details.append(f"QQQ DD: {qqq_dd:.1%} | SOXX DD: {soxx_dd:.1%}")
+                                    except Exception:
+                                        pass
+                                    if bonds_crash_risk:
+                                        details.append("风险因子：TLT 与 QQQ 正相关 + TLT 暴跌")
+                                    ok = send_feishu_alert(title, "\n".join(details))
+                                    if ok:
+                                        sent_keys.add(dedup_key)
+                                        st.session_state[Keys.MS_FEISHU_SENT] = sent_keys
 
-                                title = f"AI 状态机切换：Stage {prev_state} → Stage {current_state}"
-                                details = [
-                                    f"Divergence: {signal}",
-                                ]
-                                try:
-                                    if pd.notna(qqq_dd) and pd.notna(soxx_dd):
-                                        details.append(f"QQQ DD: {qqq_dd:.1%} | SOXX DD: {soxx_dd:.1%}")
-                                except Exception:
-                                    pass
-                                if bonds_crash_risk:
-                                    details.append("风险因子：TLT 与 QQQ 正相关 + TLT 暴跌")
-                                ok = send_feishu_alert(title, "\n".join(details))
-                                if ok:
-                                    sent_keys.add(dedup_key)
-                                    st.session_state["_feishu_sent_transition_keys"] = sent_keys
-
-                            st.session_state["_prev_ai_div_state"] = current_state
+                            st.session_state[Keys.MS_PREV_STATE] = current_state
 
                         cfg = state_configs[current_state]
                         st.markdown(
@@ -1520,7 +1206,7 @@ def main():
                         with st.expander("📖 查看完整状态集说明"):
                             for state_id, state_cfg in state_configs.items():
                                 is_current = state_id == current_state
-                                border_style = f"border:2px solid {state_cfg['color']};" if is_current else "border:1px solid #e2e8f0;"
+                                border_style = f"border:2px solid {state_cfg['color']};" if is_current else "border:1px solid #f1f5f9;"
                                 st.markdown(
                                     f"""
                                     <div style="background:{state_cfg['bg']}; {border_style} padding:12px 16px; border-radius:6px; margin:8px 0;">
@@ -1540,6 +1226,223 @@ def main():
                             "QQQ 创出新高的同时，芯片股相对于 QQQ 的强度 (SOXX/QQQ) 却在走低。这通常意味着市场由少数权重股拉动，由于芯片是本轮 AI 硬件周期的核心，这种背离值得警惕。",
                             "warning",
                         )
+
+                if qqq_df is not None and soxx_df is not None and (not qqq_df.empty) and (not soxx_df.empty):
+                    st.subheader("5% Canary · QQQ + SOXX")
+                    st.caption("保留 QQQ 的 MA200 结构过滤，只比较 QQQ / SOXX 的风险切换触发器：现有 60 日回撤阈值 vs 5% Canary 速度信号。")
+
+                    qqq_canary = calculate_canary_timeline(qqq_df["Close"])
+                    soxx_canary = calculate_canary_timeline(soxx_df["Close"])
+                    recent_signals, _ = calculate_switch_comparison(qqq_df, soxx_df)
+
+                    common_index = qqq_canary.index.intersection(soxx_canary.index)
+                    if not recent_signals.empty:
+                        common_index = common_index.intersection(recent_signals.index)
+
+                    if len(common_index) >= 60:
+                        qqq_plot = qqq_canary.loc[common_index]
+                        soxx_plot = soxx_canary.loc[common_index]
+                        signal_plot = recent_signals.loc[common_index] if not recent_signals.empty else pd.DataFrame(index=common_index)
+
+                        fig_canary = make_subplots(
+                            rows=2,
+                            cols=1,
+                            shared_xaxes=True,
+                            vertical_spacing=0.08,
+                            row_heights=[0.62, 0.38],
+                        )
+                        fig_canary.add_trace(
+                            go.Scatter(
+                                x=qqq_plot.index,
+                                y=qqq_plot["Close"],
+                                name="QQQ Price",
+                                line=dict(color="#3b82f6", width=2.2),
+                            ),
+                            row=1,
+                            col=1,
+                        )
+                        fig_canary.add_trace(
+                            go.Scatter(
+                                x=qqq_plot.index,
+                                y=qqq_plot["SMA200"],
+                                name="QQQ SMA200",
+                                line=dict(color="#94a3b8", width=1.6, dash="dash"),
+                            ),
+                            row=1,
+                            col=1,
+                        )
+
+                        qqq_fast = qqq_plot[qqq_plot["CanaryEvent"]]
+                        qqq_confirmed = qqq_plot[qqq_plot["ConfirmedCanaryEvent"]]
+                        if not qqq_fast.empty:
+                            fig_canary.add_trace(
+                                go.Scatter(
+                                    x=qqq_fast.index,
+                                    y=qqq_fast["Close"],
+                                    name="QQQ Canary",
+                                    mode="markers",
+                                    marker=dict(color="#f59e0b", size=9, symbol="triangle-down"),
+                                ),
+                                row=1,
+                                col=1,
+                            )
+                        if not qqq_confirmed.empty:
+                            fig_canary.add_trace(
+                                go.Scatter(
+                                    x=qqq_confirmed.index,
+                                    y=qqq_confirmed["Close"],
+                                    name="QQQ Confirmed",
+                                    mode="markers",
+                                    marker=dict(color="#e11d48", size=10, symbol="x"),
+                                ),
+                                row=1,
+                                col=1,
+                            )
+
+                        if not signal_plot.empty:
+                            dd_def = signal_plot[signal_plot["DrawdownDefenseSwitch"]]
+                            dd_esc = signal_plot[signal_plot["DrawdownEscapeSwitch"]]
+                            if not dd_def.empty:
+                                fig_canary.add_trace(
+                                    go.Scatter(
+                                        x=dd_def.index,
+                                        y=dd_def["QQQ_Close"],
+                                        name="回撤 Defense",
+                                        mode="markers",
+                                        marker=dict(color="#3b82f6", size=8, symbol="circle-open"),
+                                    ),
+                                    row=1,
+                                    col=1,
+                                )
+                            if not dd_esc.empty:
+                                fig_canary.add_trace(
+                                    go.Scatter(
+                                        x=dd_esc.index,
+                                        y=dd_esc["QQQ_Close"],
+                                        name="回撤 Escape",
+                                        mode="markers",
+                                        marker=dict(color="#7c3aed", size=9, symbol="star"),
+                                    ),
+                                    row=1,
+                                    col=1,
+                                )
+
+                        fig_canary.add_trace(
+                            go.Scatter(
+                                x=qqq_plot.index,
+                                y=qqq_plot["Drawdown52W"],
+                                name="QQQ 52W DD",
+                                line=dict(color="#3b82f6", width=1.8),
+                            ),
+                            row=2,
+                            col=1,
+                        )
+                        fig_canary.add_trace(
+                            go.Scatter(
+                                x=soxx_plot.index,
+                                y=soxx_plot["Drawdown52W"],
+                                name="SOXX 52W DD",
+                                line=dict(color="#ea580c", width=1.8),
+                            ),
+                            row=2,
+                            col=1,
+                        )
+
+                        soxx_fast = soxx_plot[soxx_plot["CanaryEvent"]]
+                        soxx_confirmed = soxx_plot[soxx_plot["ConfirmedCanaryEvent"]]
+                        if not soxx_fast.empty:
+                            fig_canary.add_trace(
+                                go.Scatter(
+                                    x=soxx_fast.index,
+                                    y=soxx_fast["Drawdown52W"],
+                                    name="SOXX Canary",
+                                    mode="markers",
+                                    marker=dict(color="#fb923c", size=9, symbol="diamond"),
+                                ),
+                                row=2,
+                                col=1,
+                            )
+                        if not soxx_confirmed.empty:
+                            fig_canary.add_trace(
+                                go.Scatter(
+                                    x=soxx_confirmed.index,
+                                    y=soxx_confirmed["Drawdown52W"],
+                                    name="SOXX Confirmed",
+                                    mode="markers",
+                                    marker=dict(color="#dc2626", size=10, symbol="diamond-open"),
+                                ),
+                                row=2,
+                                col=1,
+                            )
+
+                        fig_canary.add_hline(
+                            y=-0.05,
+                            line_dash="dash",
+                            line_color="#f59e0b",
+                            line_width=1.2,
+                            annotation_text="-5% 首次回撤线",
+                            annotation_font_color="#d97706",
+                            row=2,
+                            col=1,
+                        )
+                        fig_canary.update_layout(
+                            template="plotly_white",
+                            height=560,
+                            title="QQQ / SOXX 5% Canary vs Drawdown Switch",
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            font=dict(family="Lato, sans-serif", color="#64748b"),
+                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                            margin=dict(r=24),
+                        )
+                        fig_canary.update_xaxes(gridcolor="#f1f5f9")
+                        fig_canary.update_yaxes(gridcolor="#f1f5f9", row=1, col=1)
+                        fig_canary.update_yaxes(gridcolor="#f1f5f9", tickformat=".0%", row=2, col=1)
+                        st.plotly_chart(fig_canary, use_container_width=True)
+
+                        col1, col2, col3 = st.columns(3)
+                        qqq_latest_fast = qqq_fast.index[-1].date().isoformat() if not qqq_fast.empty else "未触发"
+                        qqq_latest_confirmed = qqq_confirmed.index[-1].date().isoformat() if not qqq_confirmed.empty else "未确认"
+                        soxx_latest_fast = soxx_fast.index[-1].date().isoformat() if not soxx_fast.empty else "未触发"
+                        with col1:
+                            st.metric("QQQ 最近 Canary", qqq_latest_fast)
+                        with col2:
+                            st.metric("QQQ 最近 Confirmed", qqq_latest_confirmed)
+                        with col3:
+                            st.metric("SOXX 最近 Canary", soxx_latest_fast)
+
+                        summary_signals, summary_table, summary_error = load_canary_research(20)
+                        if summary_error:
+                            st.warning(f"5% Canary 长样本对比暂时不可用: {summary_error}")
+                        elif not summary_table.empty:
+                            summary_view = summary_table.copy()
+                            for col in [c for c in summary_view.columns if c != "samples"]:
+                                summary_view[col] = summary_view[col].map(
+                                    lambda v: "-" if pd.isna(v) else f"{v:.1%}"
+                                )
+
+                            st.caption("20 年日线样本 · 观察切换信号触发后 QQQ 未来最大回撤")
+                            st.dataframe(summary_view, use_container_width=True)
+
+                            dd_def_3m = summary_table.loc["Drawdown Defense", "3m_median_dd"]
+                            canary_def_3m = summary_table.loc["Canary Defense", "3m_median_dd"]
+                            dd_esc_6m = summary_table.loc["Drawdown Escape", "6m_median_dd"]
+                            canary_esc_6m = summary_table.loc["Canary Escape", "6m_median_dd"]
+
+                            if pd.notna(dd_def_3m) and pd.notna(canary_def_3m) and pd.notna(dd_esc_6m) and pd.notna(canary_esc_6m):
+                                canary_better = (canary_def_3m < dd_def_3m) or (canary_esc_6m < dd_esc_6m)
+                                render_insight_card(
+                                    "Canary 替代检验",
+                                    (
+                                        f"过去 20 年里，Canary Defense 触发后的 3 个月中位最大回撤为 "
+                                        f"{canary_def_3m:.1%}，回撤阈值 Defense 为 {dd_def_3m:.1%}；"
+                                        f"Canary Escape 触发后的 6 个月中位最大回撤为 {canary_esc_6m:.1%}，"
+                                        f"回撤阈值 Escape 为 {dd_esc_6m:.1%}。"
+                                    ),
+                                    "warning" if canary_better else "info",
+                                )
+                    else:
+                        st.info("近期 QQQ / SOXX 数据不足，暂时无法绘制 5% Canary 图。")
 
             # 聪明钱避险雷达
             if "XLP" in pivot_close and "XLY" in pivot_close:
@@ -1591,8 +1494,225 @@ def main():
             st.warning("L1 数据不足，无法展示宏观/L1 分析。")
 
     # 跨境 ETF 溢价监控
-    with tab3:
+    if active_workspace == "ARBITRAGE":
         render_premium_dashboard()
+
+    # ═══════════════════════════════════════════════════════════════
+    # 红利低波 RSI 监控 (Dividend Low-Vol RSI Monitor)
+    # ═══════════════════════════════════════════════════════════════
+    if active_workspace == "DIVLOWVOL":
+        st.subheader("🎯 红利低波 RSI 择时监控")
+        st.caption("512890.SH · 纯 RSI 机械择时 — 买入阈值 ≤47 / 卖出阈值 ≥63")
+
+        _DLV_TICKER = "512890.SH"
+        _DLV_BUY_RSI = 47.0
+        _DLV_SELL_RSI = 63.0
+
+        # --- Fetch data ---
+        dlv_data = None
+        dlv_error = None
+        try:
+            from backtesting.data import fetch_backtest_data
+            dlv_raw = fetch_backtest_data(
+                tickers=[_DLV_TICKER],
+                years=2,
+                cache_name="app_dlv_rsi_monitor",
+            )
+            if dlv_raw is not None and _DLV_TICKER in dlv_raw.columns and not dlv_raw[_DLV_TICKER].dropna().empty:
+                dlv_data = pd.DataFrame({"Close": dlv_raw[_DLV_TICKER]}).dropna()
+                # Compute Wilder's RSI(14) — same method as the strategy engine
+                _dlv_delta = dlv_data["Close"].diff()
+                _dlv_gains = _dlv_delta.clip(lower=0.0)
+                _dlv_losses = -_dlv_delta.clip(upper=0.0)
+                _dlv_avg_gain = _dlv_gains.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+                _dlv_avg_loss = _dlv_losses.ewm(alpha=1/14, adjust=False, min_periods=14).mean()
+                dlv_data["RSI"] = 100 - (100 / (1 + _dlv_avg_gain / _dlv_avg_loss))
+                # Also compute MA200 for the price chart
+                dlv_data["SMA_200"] = dlv_data["Close"].rolling(200).mean()
+        except Exception as e:
+            dlv_error = str(e)
+
+        if dlv_data is not None and not dlv_data.empty and "RSI" in dlv_data.columns:
+            latest = dlv_data.iloc[-1]
+            rsi_val = latest.get("RSI")
+            close_val = latest.get("Close")
+
+            # Signal determination
+            if rsi_val is not None and not pd.isna(rsi_val):
+                if rsi_val <= _DLV_BUY_RSI:
+                    signal_text = "🟢 买入信号"
+                    signal_color = "#16a34a"
+                    signal_bg = "linear-gradient(135deg, #f0fdf4, #dcfce7)"
+                    signal_border = "#86efac"
+                elif rsi_val >= _DLV_SELL_RSI:
+                    signal_text = "🔴 卖出信号"
+                    signal_color = "#dc2626"
+                    signal_bg = "linear-gradient(135deg, #fef2f2, #fecaca)"
+                    signal_border = "#fca5a5"
+                else:
+                    signal_text = "⚪️ 观望"
+                    signal_color = "#64748b"
+                    signal_bg = "linear-gradient(135deg, #f8fafc, #f1f5f9)"
+                    signal_border = "#f1f5f9"
+
+                # --- Signal card ---
+                st.markdown(f"""
+                <div style="background:{signal_bg}; padding:1.5rem; border-radius:16px;
+                            border:1px solid {signal_border}; margin-bottom:1.5rem;
+                            display:flex; align-items:center; gap:1.5rem;">
+                    <div style="flex:1;">
+                        <div style="font-size:0.75rem; color:#94a3b8; text-transform:uppercase;
+                                    letter-spacing:0.5px; font-weight:600;">512890.SH 红利低波</div>
+                        <div style="font-size:2rem; font-weight:700; color:#1f2937; margin:4px 0;">¥{close_val:.4f}</div>
+                    </div>
+                    <div style="text-align:center;">
+                        <div style="font-size:0.75rem; color:#94a3b8; text-transform:uppercase;
+                                    letter-spacing:0.5px; font-weight:600;">RSI (14)</div>
+                        <div style="font-size:2.5rem; font-weight:800; color:{signal_color};">{rsi_val:.1f}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="font-size:1.3rem; font-weight:700; color:{signal_color};">{signal_text}</div>
+                        <div style="font-size:0.8rem; color:#94a3b8; margin-top:2px;">买入 ≤{_DLV_BUY_RSI:.0f} / 卖出 ≥{_DLV_SELL_RSI:.0f}</div>
+                    </div>
+                </div>
+                """, unsafe_allow_html=True)
+
+                # --- RSI chart ---
+                rsi_series = dlv_data["RSI"].dropna()
+                if not rsi_series.empty:
+                    fig_rsi = go.Figure()
+                    fig_rsi.add_trace(go.Scatter(
+                        x=rsi_series.index, y=rsi_series,
+                        name="RSI (14)",
+                        line=dict(color="#8b5cf6", width=2),
+                        fill="tozeroy",
+                        fillcolor="rgba(139, 92, 246, 0.08)",
+                    ))
+                    # Buy threshold line
+                    fig_rsi.add_hline(
+                        y=_DLV_BUY_RSI, line_dash="dash", line_color="#16a34a", line_width=2,
+                        annotation_text=f"🟢 买入 RSI={_DLV_BUY_RSI:.0f}",
+                        annotation_position="bottom right",
+                        annotation_font_color="#16a34a",
+                    )
+                    # Sell threshold line
+                    fig_rsi.add_hline(
+                        y=_DLV_SELL_RSI, line_dash="dash", line_color="#dc2626", line_width=2,
+                        annotation_text=f"🔴 卖出 RSI={_DLV_SELL_RSI:.0f}",
+                        annotation_position="top right",
+                        annotation_font_color="#dc2626",
+                    )
+                    fig_rsi.update_layout(
+                        title="512890.SH RSI (14) 走势",
+                        template="plotly_white",
+                        height=400,
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        font=dict(family="Lato, sans-serif", color="#64748b"),
+                        xaxis=dict(gridcolor="#f1f5f9", linecolor="#f1f5f9"),
+                        yaxis=dict(gridcolor="#f1f5f9", linecolor="#f1f5f9", range=[0, 100]),
+                        margin=dict(l=10, r=10, t=40, b=10),
+                    )
+                    st.plotly_chart(fig_rsi, use_container_width=True)
+
+                # --- Price chart ---
+                close_series = dlv_data["Close"].dropna()
+                if not close_series.empty:
+                    fig_price = go.Figure()
+                    fig_price.add_trace(go.Scatter(
+                        x=close_series.index, y=close_series,
+                        name="512890.SH",
+                        line=dict(color="#ea580c", width=2),
+                    ))
+                    if "SMA_200" in dlv_data.columns:
+                        ma200 = dlv_data["SMA_200"].dropna()
+                        fig_price.add_trace(go.Scatter(
+                            x=ma200.index, y=ma200,
+                            name="MA200",
+                            line=dict(color="#3b82f6", width=1, dash="dot"),
+                        ))
+                    fig_price.update_layout(
+                        title="512890.SH 价格走势",
+                        template="plotly_white",
+                        height=350,
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        font=dict(family="Lato, sans-serif", color="#64748b"),
+                        xaxis=dict(gridcolor="#f1f5f9", linecolor="#f1f5f9"),
+                        yaxis=dict(gridcolor="#f1f5f9", linecolor="#f1f5f9"),
+                        margin=dict(l=10, r=10, t=40, b=10),
+                    )
+                    st.plotly_chart(fig_price, use_container_width=True)
+            else:
+                st.warning("⚠️ RSI 数据尚未就绪")
+
+            # --- Quick backtest ---
+            st.divider()
+            st.subheader("⚡ 快速回测")
+            dlv_bt_col1, dlv_bt_col2 = st.columns([1, 1])
+            with dlv_bt_col1:
+                dlv_bt_years = st.selectbox("回测年数", [3, 5, 10, 15], index=1, key="dlv_bt_years")
+            with dlv_bt_col2:
+                dlv_bt_cash = st.number_input("初始资金 (¥)", value=100_000, step=10_000, min_value=10_000, key="dlv_bt_cash")
+
+            if st.button("🚀 运行 RSI 47/63 回测", type="primary", use_container_width=True, key="dlv_bt_run"):
+                with st.spinner("⏳ 正在运行回测..."):
+                    try:
+                        from backtesting.models import BacktestRequest
+                        from backtesting.service import run_backtest as _run_backtest
+
+                        bt_result = _run_backtest(
+                            BacktestRequest(
+                                strategy_key="dividend_lowvol_rsi_only",
+                                ticker_override=_DLV_TICKER,
+                                years=dlv_bt_years,
+                                initial_cash=float(dlv_bt_cash),
+                                cache_name=f"bt_dlv_rsi_only_{dlv_bt_years}y",
+                            )
+                        )
+
+                        bt_metrics = bt_result.metrics
+                        # Metrics summary
+                        m1, m2, m3, m4 = st.columns(4)
+                        m1.metric("总收益", f"{bt_metrics.get('total_return', 0):.1%}")
+                        m2.metric("年化收益", f"{bt_metrics.get('cagr', 0):.1%}")
+                        m3.metric("最大回撤", f"{bt_metrics.get('max_drawdown', 0):.1%}")
+                        m4.metric("交易次数", f"{bt_metrics.get('total_trades', 0)}")
+
+                        # Equity curve
+                        if not bt_result.equity.empty:
+                            fig_eq = go.Figure()
+                            fig_eq.add_trace(go.Scatter(
+                                x=bt_result.equity.index, y=bt_result.equity,
+                                name="RSI 47/63 策略", line=dict(color="#8b5cf6", width=2),
+                            ))
+                            if not bt_result.benchmark_equity.empty:
+                                fig_eq.add_trace(go.Scatter(
+                                    x=bt_result.benchmark_equity.index, y=bt_result.benchmark_equity,
+                                    name="Buy & Hold", line=dict(color="#94a3b8", width=1, dash="dot"),
+                                ))
+                            fig_eq.update_layout(
+                                title="净值曲线 (RSI 47/63 vs Buy & Hold)",
+                                template="plotly_white",
+                                height=400,
+                                paper_bgcolor="rgba(0,0,0,0)",
+                                plot_bgcolor="rgba(0,0,0,0)",
+                                font=dict(family="Lato, sans-serif", color="#64748b"),
+                                xaxis=dict(gridcolor="#f1f5f9"),
+                                yaxis=dict(gridcolor="#f1f5f9", tickprefix="¥"),
+                                margin=dict(l=10, r=10, t=40, b=10),
+                            )
+                            st.plotly_chart(fig_eq, use_container_width=True)
+
+                    except Exception as e:
+                        st.error(f"❌ 回测失败: {e}")
+
+        else:
+            if dlv_error:
+                st.error(f"❌ 获取 512890.SH 数据失败: {dlv_error}")
+            else:
+                st.warning("⚠️ 暂无 512890.SH 数据。该标的需要 TickFlow 或 AkShare 数据源，请确认已配置。")
+            st.info("💡 您可以在回测实验室中选择'红利低波 纯RSI择时 (47/63)'策略进行历史回测。")
 
     # ═══════════════════════════════════════════════════════════════
     # 回测实验室 (Backtest Lab)
@@ -1610,51 +1730,28 @@ def main():
             return f"{v:,.0f}"
         return f"{v:.{dec}f}"
 
-    with tab4:
+    if active_workspace == "BACKTEST":
         st.subheader("📈 回测实验室 (Backtest Lab)")
         st.caption("在经典策略之间一键回测、对比、洞察 · 所有结果自动存入本地数据库")
 
-        # Strategy registry (mirrored from backtesting/runner.py)
-        BT_STRATEGIES = {
-            "hydra_v6": {
-                "name": "🚀 Hydra V6 ETF轮动",
-                "desc": "三态状态机: QLD(进攻) → QQQ(防御) → GLD+Cash(避险+阶梯抄底)",
-                "tickers": ["QQQ", "QLD", "GLD", "SOXX"],
-            },
-            "pmcc": {
-                "name": "📞 PMCC 对角价差",
-                "desc": "买入LEAPS长期Call + 持续卖出短期OTM Call赚取权利金",
-                "tickers": ["QQQ"],
-            },
-            "put_credit_spread": {
-                "name": "🛡️ Put Credit Spread",
-                "desc": "卖出OTM Put信用价差，高胜率策略，定义最大风险",
-                "tickers": ["QQQ"],
-            },
-            "wheel": {
-                "name": "🎡 Wheel 轮转",
-                "desc": "卖Put被行权后卖Covered Call，循环赚取权利金",
-                "tickers": ["SCHG"],
-            },
-            "hydra_pmcc": {
-                "name": "🐉 Hydra + PMCC (简易)",
-                "desc": "Hydra状态机 + PMCC期权策略组合",
-                "tickers": ["QQQ", "GLD"],
-            },
-            "hydra_pmcc_soxx": {
-                "name": "🐉 Hydra(SOXX) + PMCC",
-                "desc": "Hydra V6完整版(SOXX背离) + PMCC期权策略",
-                "tickers": ["QQQ", "GLD", "SOXX"],
-            },
-        }
+        from backtesting.registry import build_app_registry
 
-        # ── Sub-tabs: Run / History ──
-        bt_sub_run, bt_sub_history = st.tabs(["🚀 运行回测", "📋 历史记录"])
+        BT_STRATEGIES = build_app_registry()
+
+        # Render the selected view only; history should not query on every run.
+        bt_view = st.segmented_control(
+            "回测视图",
+            ["🚀 运行回测", "📋 历史记录"],
+            default="🚀 运行回测",
+            key="backtest_view",
+            label_visibility="collapsed",
+            width="stretch",
+        ) or "🚀 运行回测"
 
         # ================================================================
         # SUB-TAB 1: Run Backtest
         # ================================================================
-        with bt_sub_run:
+        if bt_view == "🚀 运行回测":
             # ── Controls Row ──
             col_strat, col_years, col_cash = st.columns([3, 1, 1])
 
@@ -1677,15 +1774,101 @@ def main():
 
             # Strategy description
             info = BT_STRATEGIES[selected_strategy]
+            custom_ticker = None
+            display_tickers = ", ".join(info["tickers"])
+            if info.get("allow_custom_ticker"):
+                custom_ticker = st.text_input(
+                    "自定义标的代码",
+                    value=info.get("default_ticker", ""),
+                    key="bt_custom_ticker",
+                    help="支持 A 股如 600000.SH，也支持美股如 QQQ",
+                ).strip().upper()
+                display_tickers = custom_ticker or info.get("default_ticker", "")
             st.markdown(f"""
             <div style="background: var(--bg-card, #fff); padding: 0.8rem 1.2rem; border-radius: 12px;
                         border-left: 4px solid #7c3aed; margin: 0.5rem 0 1rem 0;
                         box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
                 <strong style="color: #7c3aed;">{info['name']}</strong><br>
                 <span style="color: #64748b; font-size: 0.9rem;">{info['desc']}</span><br>
-                <span style="font-size: 0.8rem; color: #94a3b8;">标的: {', '.join(info['tickers'])}</span>
+                <span style="font-size: 0.8rem; color: #94a3b8;">标的: {display_tickers}</span>
             </div>
             """, unsafe_allow_html=True)
+
+            option_research_only = selected_strategy in {
+                "pmcc",
+                "leaps_call",
+                "put_credit_spread",
+                "wheel",
+                "hydra_pmcc",
+                "hydra_pmcc_soxx",
+                "hydra_v8",
+            }
+            if option_research_only:
+                st.warning(
+                    "这些期权策略当前仍基于合成期权定价（Black-Scholes + VIX/RFR 代理），结果只适合做结构比较，不应视为真实可交易业绩。"
+                )
+
+            compare_hydra_pair = False
+            if selected_strategy in {"hydra_v6", "hydra_v7"}:
+                compare_hydra_pair = st.toggle(
+                    "⚖️ 同时对比 Hydra V6 / V7",
+                    value=True,
+                    key="bt_compare_hydra_pair",
+                    help="使用同一份 QQQ/QLD/GLD/SOXX 数据，同时运行 V6 和 V7，直接比较收益曲线与关键指标。",
+                )
+            compare_option_pack = False
+            if selected_strategy in {"hydra_v8", "pmcc", "leaps_call"}:
+                compare_option_pack = st.toggle(
+                    "⚖️ 同时对比 Hydra V8 / PMCC / LEAPS",
+                    value=True,
+                    key="bt_compare_option_pack",
+                    help="使用同一份 QQQ/GLD/SOXX 数据，同时比较状态机 + PMCC、纯 PMCC 和纯 LEAPS 多头。",
+                )
+
+            with st.expander("⚙️ 成交与摩擦假设（默认开启 T+1 开盘 + 5bps 滑点 + RFR 现金计息）", expanded=False):
+                ex_col1, ex_col2, ex_col3, ex_col4 = st.columns(4)
+                with ex_col1:
+                    bt_exec_timing = st.selectbox(
+                        "成交时机",
+                        ["next_open", "next_close", "same_close"],
+                        index=0,
+                        format_func=lambda v: {
+                            "next_open": "T+1 开盘成交（推荐）",
+                            "next_close": "T+1 收盘成交",
+                            "same_close": "T 日同收盘（旧版对照）",
+                        }[v],
+                        key="bt_exec_timing",
+                    )
+                with ex_col2:
+                    bt_slippage_bps = st.number_input(
+                        "单边滑点 (bps)",
+                        min_value=0.0,
+                        max_value=100.0,
+                        value=5.0,
+                        step=1.0,
+                        key="bt_slippage_bps",
+                    )
+                with ex_col3:
+                    bt_commission_bps = st.number_input(
+                        "单边佣金 (bps)",
+                        min_value=0.0,
+                        max_value=50.0,
+                        value=0.0,
+                        step=0.5,
+                        key="bt_commission_bps",
+                    )
+                with ex_col4:
+                    bt_cash_interest = st.selectbox(
+                        "现金计息",
+                        ["rfr", "none", "fixed"],
+                        index=0,
+                        format_func=lambda v: {
+                            "rfr": "国债利率 RFR（近似 SGOV）",
+                            "none": "不计息 (0%)",
+                            "fixed": "固定年化 3%",
+                        }[v],
+                        key="bt_cash_interest",
+                    )
 
             # ── Run Button ──
             run_clicked = st.button("🚀 运行回测", type="primary", use_container_width=True, key="bt_run")
@@ -1696,51 +1879,85 @@ def main():
                         import json as _json
                         import uuid as _uuid
                         import datetime as _dt
-                        from backtesting.data import fetch_backtest_data
-                        from backtesting.engine import BacktestEngine, Portfolio
-                        from backtesting.metrics import compute_metrics
+                        from backtesting.models import BacktestRequest
+                        from backtesting.service import run_backtest
                         from backtesting.visualizer import plotly_equity_chart, plotly_monthly_heatmap
-                        from backtesting.runner import _create_strategy, _create_benchmark, STRATEGIES as RUNNER_STRATEGIES
                         from backtesting.db import init_db, SessionLocal, BacktestHistory
 
-                        config = RUNNER_STRATEGIES[selected_strategy]
-                        all_tickers = sorted(set(config["tickers_needed"]))
+                        cache_name = f"bt_{selected_strategy}"
+                        if custom_ticker:
+                            cache_name = f"{cache_name}_{custom_ticker.replace('.', '_')}"
 
-                        # Fetch data
-                        data = fetch_backtest_data(
-                            tickers=all_tickers,
-                            years=bt_years,
-                            cache_name=f"bt_{selected_strategy}",
+                        result = run_backtest(
+                            BacktestRequest(
+                                strategy_key=selected_strategy,
+                                years=bt_years,
+                                initial_cash=float(bt_cash),
+                                cache_name=cache_name,
+                                ticker_override=custom_ticker or None,
+                                execution_timing=bt_exec_timing,
+                                slippage_bps=float(bt_slippage_bps),
+                                commission_bps=float(bt_commission_bps),
+                                cash_interest_mode=bt_cash_interest,
+                                cash_interest_rate=0.03,
+                                delta_rebalance=True,
+                            )
                         )
+                        config = result.strategy
+                        data = result.data
+                        equity = result.equity
+                        benchmark_equity = result.benchmark_equity
+                        metrics = result.metrics
+                        bench_ticker = result.benchmark_ticker
+                        trades = result.trades
+                        active_ticker = custom_ticker or config.ticker
+                        strategy_label = (
+                            f"{config.name} ({active_ticker})"
+                            if info.get("allow_custom_ticker")
+                            else config.name
+                        )
+                        comparison_results = []
+                        comparison_title = None
 
-                        # Run strategy
-                        strategy = _create_strategy(selected_strategy)
-                        engine = BacktestEngine(
-                            data=data,
-                            strategy=strategy,
-                            initial_cash=float(bt_cash),
-                            iv_scale=config.get("iv_scale", 1.0),
-                        )
-                        portfolio = engine.run()
-                        equity = portfolio.get_equity_curve()
+                        if compare_hydra_pair:
+                            peer_strategy = "hydra_v7" if selected_strategy == "hydra_v6" else "hydra_v6"
+                            comparison_results.append(run_backtest(
+                                BacktestRequest(
+                                    strategy_key=peer_strategy,
+                                    years=bt_years,
+                                    initial_cash=float(bt_cash),
+                                    data=data,
+                                    execution_timing=bt_exec_timing,
+                                    slippage_bps=float(bt_slippage_bps),
+                                    commission_bps=float(bt_commission_bps),
+                                    cash_interest_mode=bt_cash_interest,
+                                    cash_interest_rate=0.03,
+                                    delta_rebalance=True,
+                                )
+                            ))
+                            comparison_title = "Hydra V6 vs V7"
 
-                        # Run benchmark (Buy & Hold)
-                        bench_ticker = config["ticker"]
-                        bench_strategy = _create_benchmark(bench_ticker)
-                        bench_engine = BacktestEngine(
-                            data=data,
-                            strategy=bench_strategy,
-                            initial_cash=float(bt_cash),
-                            iv_scale=config.get("iv_scale", 1.0),
-                        )
-                        bench_portfolio = bench_engine.run()
-                        bench_equity = bench_portfolio.get_equity_curve()
-
-                        # Compute metrics
-                        avg_rfr = data["RFR"].mean() if "RFR" in data.columns else 0.04
-                        metrics = compute_metrics(
-                            equity, trades=portfolio.trades, rfr=avg_rfr, benchmark=bench_equity
-                        )
+                        if compare_option_pack:
+                            for peer_strategy in ("hydra_v8", "pmcc", "leaps_call"):
+                                if peer_strategy == selected_strategy:
+                                    continue
+                                comparison_results.append(
+                                    run_backtest(
+                                        BacktestRequest(
+                                            strategy_key=peer_strategy,
+                                            years=bt_years,
+                                            initial_cash=float(bt_cash),
+                                            data=data,
+                                             execution_timing=bt_exec_timing,
+                                             slippage_bps=float(bt_slippage_bps),
+                                             commission_bps=float(bt_commission_bps),
+                                             cash_interest_mode=bt_cash_interest,
+                                             cash_interest_rate=0.03,
+                                             delta_rebalance=True,
+                                        )
+                                    )
+                                )
+                            comparison_title = "Hydra V8 vs PMCC vs LEAPS"
 
                         # ── Save to SQLite ──
                         try:
@@ -1748,12 +1965,12 @@ def main():
                             db = SessionLocal()
                             run_id = str(_uuid.uuid4())[:8]
                             eq_json = [{"date": str(d.date() if hasattr(d, "date") else d), "value": float(v)} for d, v in zip(equity.index, equity.values)]
-                            bench_json = [{"date": str(d.date() if hasattr(d, "date") else d), "value": float(v)} for d, v in zip(bench_equity.index, bench_equity.values)]
-                            trades_json = [{"date": str(t.date), "ticker": t.ticker, "action": t.action, "quantity": t.quantity, "price": t.price, "pnl": t.pnl} for t in portfolio.trades]
+                            bench_json = [{"date": str(d.date() if hasattr(d, "date") else d), "value": float(v)} for d, v in zip(benchmark_equity.index, benchmark_equity.values)] if not benchmark_equity.empty else []
+                            trades_json = [{"date": str(t.date), "ticker": t.ticker, "action": t.action, "quantity": t.quantity, "price": t.price, "pnl": t.pnl} for t in trades]
                             record = BacktestHistory(
                                 id=run_id,
                                 strategy=selected_strategy,
-                                strategy_name=config["name"],
+                                strategy_name=strategy_label,
                                 years=bt_years,
                                 initial_cash=float(bt_cash),
                                 data_start=str(data.index.min().date()),
@@ -1787,8 +2004,19 @@ def main():
                         m5.metric("索提诺比率", _fmt_ratio(metrics['sortino_ratio']))
                         m6.metric("卡尔玛比率", _fmt_ratio(metrics['calmar_ratio']))
 
+                        # ── Execution & Friction Audit ──
+                        if "execution_timing" in metrics:
+                            e1, e2, e3, e4 = st.columns(4)
+                            e1.metric(
+                                "成交口径",
+                                f"{metrics.get('execution_timing')} ({metrics.get('execution_price_source', 'close')})",
+                            )
+                            e2.metric("年均单边换手", f"{metrics.get('annual_turnover', 0):.2f}x")
+                            e3.metric("累计摩擦损耗", f"${metrics.get('total_friction_cost', 0):,.0f}")
+                            e4.metric("现金累计利息", f"${metrics.get('total_interest_earned', 0):,.0f}")
+
                         # ── Benchmark Comparison ──
-                        if "benchmark_cagr" in metrics:
+                        if "benchmark_cagr" in metrics and bench_ticker:
                             b1, b2, b3, b4 = st.columns(4)
                             b1.metric(f"基准 ({bench_ticker}) 总回报", _fmt_pct(metrics.get('benchmark_total_return', 0)))
                             b2.metric(f"基准年化", _fmt_pct(metrics.get('benchmark_cagr', 0)))
@@ -1796,25 +2024,57 @@ def main():
                             b4.metric(f"基准夏普", _fmt_ratio(metrics.get('benchmark_sharpe', 0)))
 
                         # ── Equity Chart ──
-                        curves = {
-                            config["name"]: equity,
-                            f"Buy & Hold {bench_ticker}": bench_equity,
-                        }
+                        curves = {strategy_label: equity}
+                        chart_title = f"{strategy_label} — {bt_years}Y (${bt_cash:,.0f})"
+                        for peer_result in comparison_results:
+                            curves[peer_result.strategy.name] = peer_result.equity
+                        if comparison_results:
+                            title_prefix = comparison_title or strategy_label
+                            chart_title = f"{title_prefix} — {bt_years}Y (${bt_cash:,.0f})"
+                        if bench_ticker and not benchmark_equity.empty:
+                            curves[f"Buy & Hold {bench_ticker}"] = benchmark_equity
+                            if not comparison_results:
+                                chart_title = f"{strategy_label} vs Buy & Hold — {bt_years}Y (${bt_cash:,.0f})"
                         fig = plotly_equity_chart(
                             curves,
-                            title=f"{config['name']} vs Buy & Hold — {bt_years}Y (${bt_cash:,.0f})",
+                            title=chart_title,
                         )
                         if fig:
                             st.plotly_chart(fig, use_container_width=True)
+
+                        if comparison_results:
+                            compare_heading = "#### ⚖️ Hydra V6 / V7 对比" if compare_hydra_pair else "#### ⚖️ Hydra V8 / PMCC / LEAPS 对比"
+                            st.markdown(compare_heading)
+                            compare_rows = [
+                                {
+                                    "策略": strategy_label,
+                                    "总回报": _fmt_pct(metrics.get("total_return", 0)),
+                                    "年化": _fmt_pct(metrics.get("cagr", 0)),
+                                    "最大回撤": _fmt_pct(metrics.get("max_drawdown", 0)),
+                                    "夏普": _fmt_ratio(metrics.get("sharpe_ratio", 0)),
+                                }
+                            ]
+                            for peer_result in comparison_results:
+                                compare_rows.append(
+                                    {
+                                        "策略": peer_result.strategy.name,
+                                        "总回报": _fmt_pct(peer_result.metrics.get("total_return", 0)),
+                                        "年化": _fmt_pct(peer_result.metrics.get("cagr", 0)),
+                                        "最大回撤": _fmt_pct(peer_result.metrics.get("max_drawdown", 0)),
+                                        "夏普": _fmt_ratio(peer_result.metrics.get("sharpe_ratio", 0)),
+                                    }
+                                )
+                            compare_df = pd.DataFrame(compare_rows)
+                            st.dataframe(compare_df, hide_index=True, use_container_width=True)
 
                         # ── Trade Stats & Monthly Heatmap ──
                         col_trades, col_heatmap = st.columns(2)
 
                         with col_trades:
                             st.markdown("#### 📋 交易记录")
-                            if portfolio.trades:
+                            if trades:
                                 trade_data = []
-                                for t in portfolio.trades:
+                                for t in trades:
                                     trade_data.append({
                                         "日期": str(t.date),
                                         "标的": t.ticker,
@@ -1830,7 +2090,7 @@ def main():
 
                         with col_heatmap:
                             st.markdown("#### 📊 月度收益热力图")
-                            heatmap_fig = plotly_monthly_heatmap(equity, config["name"])
+                            heatmap_fig = plotly_monthly_heatmap(equity, config.name)
                             if heatmap_fig:
                                 st.plotly_chart(heatmap_fig, use_container_width=True)
 
@@ -1850,7 +2110,7 @@ def main():
         # ================================================================
         # SUB-TAB 2: History
         # ================================================================
-        with bt_sub_history:
+        if bt_view == "📋 历史记录":
             st.markdown("##### 📋 回测历史记录")
             st.caption("所有通过本面板运行的回测自动存入SQLite数据库")
 
@@ -1984,6 +2244,15 @@ def main():
                 import traceback
                 st.code(traceback.format_exc())
 
+    # ═══════════════════════════════════════════════════════════════
+    # Portfolio (我的持仓)
+    # ═══════════════════════════════════════════════════════════════
+    if active_workspace == "PORTFOLIO":
+        st.subheader("💼 我的持仓 (Portfolio)")
+
+        # ── Portfolio Ledger (primary) ──────────────────────────────
+        from portfolio_ledger_ui import render_portfolio_ledger
+        render_portfolio_ledger()
 
 if __name__ == "__main__":
     main()

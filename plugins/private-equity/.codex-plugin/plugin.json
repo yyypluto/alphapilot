@@ -1,0 +1,36 @@
+{
+  "name": "private-equity",
+  "version": "0.1.0",
+  "description": "Private equity deal sourcing and workflow tools: company discovery, CRM integration, and founder outreach.",
+  "author": {
+    "name": "Anthropic FSI",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "private-equity",
+    "deals",
+    "ic-memo"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Private Equity",
+    "shortDescription": "PE workflows adapted for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper exposes the upstream private equity skills, commands, and MCP configuration in a Codex-compatible plugin layout.",
+    "developerName": "Anthropic FSI",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/anthropics/financial-services-plugins",
+    "defaultPrompt": [
+      "Source targets, screen a deal, or draft an IC memo outline"
+    ],
+    "screenshots": []
+  }
+}

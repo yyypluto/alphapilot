@@ -16,6 +16,11 @@ from utils import get_fear_and_greed
 # Tickers to watch
 ALL_TICKERS = list(set(TARGET_ETFS + MACRO_TICKERS + L1_TICKERS))
 
+# 红利低波 ETF (A-share) — monitored separately via TickFlow/AkShare
+DLV_TICKER = "512890.SH"
+DLV_BUY_RSI = 47.0
+DLV_SELL_RSI = 63.0
+
 def get_feishu_webhook():
     return os.getenv("FEISHU_WEBHOOK")
 
@@ -196,7 +201,47 @@ def run_daily_job():
             # 只有异常值才加 emoji
             icon = "🟢" if m['rsi_14'] and m['rsi_14'] < 30 else "🔴" if m['rsi_14'] and m['rsi_14'] > 70 else ""
             summary_lines.append(f"{m['ticker']}: ${m['close']:.2f} | {rsi_str} {icon}")
-            
+
+    # ── 红利低波 RSI 监控 ──
+    dlv_rsi = None
+    dlv_close = None
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from backtesting.data import fetch_backtest_data
+        dlv_df = fetch_backtest_data(
+            tickers=[DLV_TICKER],
+            years=1,
+            cache_name="daily_runner_dlv",
+        )
+        if dlv_df is not None and DLV_TICKER in dlv_df.columns:
+            close_series = dlv_df[DLV_TICKER].dropna()
+            if len(close_series) >= 15:
+                dlv_close = float(close_series.iloc[-1])
+                delta = close_series.diff()
+                gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+                loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+                rs = gain / loss
+                rsi = 100 - (100 / (1 + rs))
+                dlv_rsi = float(rsi.iloc[-1]) if not pd.isna(rsi.iloc[-1]) else None
+    except Exception as e:
+        print(f"⚠️ 红利低波数据获取失败: {e}")
+
+    if dlv_rsi is not None:
+        dlv_icon = ""
+        if dlv_rsi <= DLV_BUY_RSI:
+            dlv_icon = "🟢"
+            alerts.append(f"🟢 红利低波 ({DLV_TICKER}) RSI={dlv_rsi:.1f} ≤ {DLV_BUY_RSI:.0f} → 买入信号!")
+        elif dlv_rsi >= DLV_SELL_RSI:
+            dlv_icon = "🔴"
+            alerts.append(f"🔴 红利低波 ({DLV_TICKER}) RSI={dlv_rsi:.1f} ≥ {DLV_SELL_RSI:.0f} → 卖出信号!")
+        summary_lines.append("-" * 20)
+        dlv_close_str = f"¥{dlv_close:.4f}" if dlv_close else "N/A"
+        summary_lines.append(f"🎯 红利低波: {dlv_close_str} | RSI:{dlv_rsi:.1f} {dlv_icon}")
+        summary_lines.append(f"   买入≤{DLV_BUY_RSI:.0f} / 卖出≥{DLV_SELL_RSI:.0f}")
+    else:
+        summary_lines.append("-" * 20)
+        summary_lines.append(f"🎯 红利低波: 数据暂不可用")
+
     # Alerts
     if alerts:
         summary_lines.append("-" * 20)

@@ -1,0 +1,104 @@
+{
+  "name": "anthropic-financial-services",
+  "interface": {
+    "displayName": "Anthropic Financial Services"
+  },
+  "plugins": [
+    {
+      "name": "financial-analysis",
+      "source": {
+        "source": "local",
+        "path": "./plugins/financial-analysis"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "investment-banking",
+      "source": {
+        "source": "local",
+        "path": "./plugins/investment-banking"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "equity-research",
+      "source": {
+        "source": "local",
+        "path": "./plugins/equity-research"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "private-equity",
+      "source": {
+        "source": "local",
+        "path": "./plugins/private-equity"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "wealth-management",
+      "source": {
+        "source": "local",
+        "path": "./plugins/wealth-management"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "lseg",
+      "source": {
+        "source": "local",
+        "path": "./plugins/lseg"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "sp-global",
+      "source": {
+        "source": "local",
+        "path": "./plugins/sp-global"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "claude-in-office",
+      "source": {
+        "source": "local",
+        "path": "./plugins/claude-in-office"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

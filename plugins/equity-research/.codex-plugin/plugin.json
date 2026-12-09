@@ -1,0 +1,35 @@
+{
+  "name": "equity-research",
+  "version": "0.1.0",
+  "description": "Equity research tools: earnings analysis, initiating coverage reports, and research workflows.",
+  "author": {
+    "name": "Anthropic FSI",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "equity-research",
+    "earnings",
+    "coverage"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Equity Research",
+    "shortDescription": "Equity research workflows adapted for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper exposes the upstream equity research skills and commands in a Codex-compatible plugin layout.",
+    "developerName": "Anthropic FSI",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/anthropics/financial-services-plugins",
+    "defaultPrompt": [
+      "Prepare an earnings update or initiate coverage outline"
+    ],
+    "screenshots": []
+  }
+}

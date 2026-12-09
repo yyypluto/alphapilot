@@ -1,0 +1,38 @@
+{
+  "name": "sp-global",
+  "version": "1.0.0",
+  "description": "S&P Global financial data and analytics skills including company tearsheets, earnings previews, and transaction summaries.",
+  "author": {
+    "name": "Kensho Technologies",
+    "email": "spglobal-agent-skills-maintainers@kensho.com",
+    "url": "https://github.com/kensho-technologies/spglobal-agent-skills"
+  },
+  "homepage": "https://www.marketplace.spglobal.com/en/solutions/kensho-llm-ready-api-%28a156fe9f-5564-4f60-a624-95d8645dc98f%29",
+  "repository": "https://github.com/kensho-technologies/spglobal-agent-skills",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "sp-global",
+    "capital-iq",
+    "tearsheets",
+    "earnings"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "S&P Global",
+    "shortDescription": "S&P Global market intelligence workflows for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper exposes the partner-built S&P Global skills and MCP configuration in a Codex-compatible plugin layout.",
+    "developerName": "Kensho Technologies",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://www.marketplace.spglobal.com/en/solutions/kensho-llm-ready-api-%28a156fe9f-5564-4f60-a624-95d8645dc98f%29",
+    "defaultPrompt": [
+      "Create a company tearsheet or earnings preview from S&P Global data"
+    ],
+    "screenshots": []
+  }
+}

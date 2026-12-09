@@ -21,8 +21,7 @@ except ImportError:
     yf = None
 
 
-# ETF/LOF 配置信息
-# fund_type: "etf" 使用 fund_etf_spot_em, "lof" 使用 fund_lof_spot_em
+# ETF 配置信息
 ETF_CONFIG = {
     # 纳斯达克100指数 ETF
     "513100": {"name": "纳指ETF(国泰)", "index": "NASDAQ-100", "fund_type": "etf"},
@@ -40,8 +39,6 @@ ETF_CONFIG = {
     # 纳斯达克科技/生物科技
     "159509": {"name": "纳指科技ETF", "index": "NASDAQ-TECH", "fund_type": "etf"},
     "513290": {"name": "纳指生物科技ETF", "index": "NASDAQ-BIO", "fund_type": "etf"},
-    # 标普信息科技 LOF
-    "161128": {"name": "标普信息科技LOF", "index": "S&P-INFO-TECH", "fund_type": "lof"},
 }
 
 
@@ -68,11 +65,12 @@ class MarketContext:
     future_error: Optional[str] = None
 
 
+@st.cache_data(ttl=300)
 def get_etf_realtime_price(etf_codes: List[str]) -> Dict[str, Optional[float]]:
     """
-    使用 akshare 获取 ETF/LOF 实时价格
+    使用 akshare 获取 ETF 实时价格
     Args:
-        etf_codes: 基金代码列表，如 ["513100", "159941", "161128"]
+        etf_codes: ETF 代码列表，如 ["513100", "159941"]
     Returns:
         {etf_code: price} 字典
     """
@@ -81,45 +79,25 @@ def get_etf_realtime_price(etf_codes: List[str]) -> Dict[str, Optional[float]]:
     
     result = {code: None for code in etf_codes}
     
-    # 分离 ETF 和 LOF 代码
-    etf_list = [c for c in etf_codes if ETF_CONFIG.get(c, {}).get("fund_type", "etf") == "etf"]
-    lof_list = [c for c in etf_codes if ETF_CONFIG.get(c, {}).get("fund_type") == "lof"]
-    
     # 获取 ETF 实时行情
-    if etf_list:
+    if etf_codes:
         try:
             df = ak.fund_etf_spot_em()
             if df is not None and not df.empty:
                 code_col = "代码" if "代码" in df.columns else "基金代码"
                 price_col = "最新价" if "最新价" in df.columns else "现价"
                 
-                for code in etf_list:
+                for code in etf_codes:
                     row = df[df[code_col] == code]
                     if not row.empty:
                         price = row.iloc[0][price_col]
                         result[code] = float(price) if pd.notna(price) else None
         except Exception as e:
             st.warning(f"获取 ETF 实时价格失败: {e}")
-    
-    # 获取 LOF 实时行情
-    if lof_list:
-        try:
-            df = ak.fund_lof_spot_em()
-            if df is not None and not df.empty:
-                code_col = "代码" if "代码" in df.columns else "基金代码"
-                price_col = "最新价" if "最新价" in df.columns else "现价"
-                
-                for code in lof_list:
-                    row = df[df[code_col] == code]
-                    if not row.empty:
-                        price = row.iloc[0][price_col]
-                        result[code] = float(price) if pd.notna(price) else None
-        except Exception as e:
-            st.warning(f"获取 LOF 实时价格失败: {e}")
-    
     return result
 
 
+@st.cache_data(ttl=300)
 def get_etf_nav(etf_code: str) -> Optional[float]:
     """
     使用 akshare 获取 ETF 最新净值

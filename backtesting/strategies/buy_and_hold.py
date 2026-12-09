@@ -33,8 +33,5 @@ class BuyAndHoldStrategy(Strategy):
         if px is None or px <= 0:
             return
 
-        # Buy as many shares as we can with available cash
-        shares = int(portfolio.cash // px)
-        if shares > 0:
-            portfolio.buy_stock(self.ticker, shares, px, date)
-            self._entered = True
+        engine.submit_target_weights({self.ticker: 1.0}, reason="buy_and_hold_entry")
+        self._entered = True

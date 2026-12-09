@@ -1,0 +1,37 @@
+{
+  "name": "financial-analysis",
+  "version": "0.1.0",
+  "description": "Core financial modeling and analysis tools: DCF, comps, LBO, 3-statement models, competitive analysis, and deck QC.",
+  "author": {
+    "name": "Anthropic FSI",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "valuation",
+    "dcf",
+    "lbo",
+    "comps"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Financial Analysis",
+    "shortDescription": "Core financial modeling plugin adapted for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This local Codex wrapper exposes the upstream skills, commands, and MCP configuration for financial analysis workflows.",
+    "developerName": "Anthropic FSI",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/anthropics/financial-services-plugins",
+    "defaultPrompt": [
+      "Build a comps set or DCF workflow and tell me which data connectors are required"
+    ],
+    "screenshots": []
+  }
+}

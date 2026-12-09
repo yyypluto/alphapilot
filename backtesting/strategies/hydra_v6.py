@@ -20,6 +20,7 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
+from backtesting.canary import calculate_canary_timeline
 from backtesting.strategies.base import Strategy
 
 
@@ -40,6 +41,7 @@ class HydraV6Strategy(Strategy):
     def __init__(
         self,
         ticker: str = "QQQ",
+        strategy_name: str = "Hydra V6 ETF Rotation",
         lookback: int = 60,
         ma_period: int = 200,
         dd_defense: float = -0.04,
@@ -51,8 +53,9 @@ class HydraV6Strategy(Strategy):
         ladder_thresholds: Optional[Dict[float, float]] = None,
         use_soxx: bool = True,
         cash_return: float = 0.03,
+        defense_mode: str = "drawdown",
     ):
-        super().__init__(ticker=ticker, name="Hydra V6 ETF Rotation")
+        super().__init__(ticker=ticker, name=strategy_name)
 
         self.lookback = lookback
         self.ma_period = ma_period
@@ -64,18 +67,67 @@ class HydraV6Strategy(Strategy):
         self.gld_weight = gld_weight
         self.use_soxx = use_soxx
         self.cash_return = cash_return
+        self.defense_mode = defense_mode
 
         # Ladder buy thresholds: dd_level → allocation %
-        self.ladder_thresholds = ladder_thresholds or {
-            -0.30: 0.80,
-            -0.20: 0.50,
-            -0.10: 0.20,
-        }
+        # Note: distinguish None (use default ladder) from {} (disable ladder).
+        if ladder_thresholds is None:
+            self.ladder_thresholds = {
+                -0.30: 0.80,
+                -0.20: 0.50,
+                -0.10: 0.20,
+            }
+        else:
+            self.ladder_thresholds = dict(ladder_thresholds)
 
         # Internal state tracking
         self._history_qqq: list = []
         self._history_soxx: list = []
         self._prev_state: Optional[int] = None
+        self._prev_target: Optional[tuple[tuple[str, float], ...]] = None
+        self._canary_signals: Optional[pd.DataFrame] = None
+
+        if self.defense_mode not in {"drawdown", "canary"}:
+            raise ValueError("defense_mode must be 'drawdown' or 'canary'")
+
+    def _ensure_canary_signals(self, engine: Any) -> None:
+        if self.defense_mode != "canary" or self._canary_signals is not None:
+            return
+
+        index = engine.data.index
+        signals = pd.DataFrame(index=index)
+
+        def _bool_series(ticker_name: str) -> pd.Series:
+            if ticker_name not in engine.data.columns:
+                return pd.Series(False, index=index, dtype=bool)
+            timeline = calculate_canary_timeline(engine.data[ticker_name])
+            if timeline.empty or "CanaryActive" not in timeline.columns:
+                return pd.Series(False, index=index, dtype=bool)
+            return (
+                timeline["CanaryActive"]
+                .reindex(index)
+                .fillna(False)
+                .astype(bool)
+            )
+
+        signals["qqq_canary_active"] = _bool_series(self.TICKER_QQQ)
+        signals["soxx_canary_active"] = (
+            _bool_series(self.TICKER_SOXX)
+            if self.use_soxx
+            else pd.Series(False, index=index, dtype=bool)
+        )
+        signals["defense_canary_active"] = (
+            signals["qqq_canary_active"] | signals["soxx_canary_active"]
+        )
+        self._canary_signals = signals
+
+    def _current_canary_defense(self, date: dt.date) -> bool:
+        if self._canary_signals is None:
+            return False
+        ts = pd.Timestamp(date)
+        if ts not in self._canary_signals.index:
+            return False
+        return bool(self._canary_signals.at[ts, "defense_canary_active"])
 
     def _compute_indicators(self) -> Dict[str, float]:
         """Compute MA200, drawdowns from internal price history."""
@@ -108,7 +160,12 @@ class HydraV6Strategy(Strategy):
 
         return result
 
-    def _determine_state(self, px_qqq: float, indicators: Dict[str, float]) -> int:
+    def _determine_state(
+        self,
+        px_qqq: float,
+        indicators: Dict[str, float],
+        canary_defense_active: bool = False,
+    ) -> int:
         """
         Determine current market state.
 
@@ -124,17 +181,23 @@ class HydraV6Strategy(Strategy):
         if px_qqq < ma200:
             return 2
 
-        # 2. QQQ drawdown > threshold → Defense
-        if dd_qqq < self.dd_defense:
-            return 1
-
         if self.use_soxx:
-            # 3. Mild QQQ dd + severe SOXX dd → Escape
+            # 2. Mild QQQ dd + severe SOXX dd → Escape
             if dd_qqq > self.dd_escape_qqq and dd_soxx < self.dd_escape_soxx:
                 return 2
-            # 4. Very mild QQQ dd + moderate SOXX dd → Defense
-            if dd_qqq > self.dd_soft_qqq and dd_soxx < self.dd_soft_soxx:
+
+        if self.defense_mode == "canary":
+            if canary_defense_active:
                 return 1
+        else:
+            # 3. QQQ drawdown > threshold → Defense
+            if dd_qqq < self.dd_defense:
+                return 1
+
+            if self.use_soxx:
+                # 4. Very mild QQQ dd + moderate SOXX dd → Defense
+                if dd_qqq > self.dd_soft_qqq and dd_soxx < self.dd_soft_soxx:
+                    return 1
 
         # Default → Attack
         return 0
@@ -155,6 +218,7 @@ class HydraV6Strategy(Strategy):
             for threshold, alloc in sorted(self.ladder_thresholds.items()):
                 if dd_qqq < threshold:
                     dip_allocation = alloc
+                    break
 
             weights = {}
             if dip_allocation > 0:
@@ -164,6 +228,10 @@ class HydraV6Strategy(Strategy):
             if cash_weight > 0.001:
                 weights["CASH"] = cash_weight
             return weights
+
+    @staticmethod
+    def _target_signature(target: Dict[str, float]) -> tuple[tuple[str, float], ...]:
+        return tuple(sorted((ticker, round(weight, 6)) for ticker, weight in target.items()))
 
     def on_bar(
         self,
@@ -178,6 +246,8 @@ class HydraV6Strategy(Strategy):
         if px_qqq is None or px_qqq <= 0:
             return
 
+        self._ensure_canary_signals(engine)
+
         # Accumulate history
         self._history_qqq.append(px_qqq)
         soxx_px = prices.get(self.TICKER_SOXX)
@@ -187,39 +257,35 @@ class HydraV6Strategy(Strategy):
         # Need at least some history for MA
         if len(self._history_qqq) < 30:
             # Early days: just buy QQQ as default
-            if not portfolio.stock_positions:
-                shares = int(portfolio.cash // px_qqq)
-                if shares > 0:
-                    portfolio.buy_stock(self.TICKER_QQQ, shares, px_qqq, date)
+            warmup_target = {self.TICKER_QQQ: 1.0}
+            warmup_sig = self._target_signature(warmup_target)
+            if warmup_sig != self._prev_target:
+                engine.submit_target_weights(warmup_target, reason="warmup")
+                self._prev_target = warmup_sig
             return
 
         # Compute indicators
         indicators = self._compute_indicators()
-        state = self._determine_state(px_qqq, indicators)
+        canary_defense_active = self._current_canary_defense(date)
+        state = self._determine_state(
+            px_qqq,
+            indicators,
+            canary_defense_active=canary_defense_active,
+        )
 
         # Compute target allocation
         target = self._compute_allocation(state, indicators["dd_qqq"])
+        target_signature = self._target_signature(target)
 
-        # Rebalance if state changed
-        if state != self._prev_state:
-            nav = portfolio.nav(prices, bar_data["rfr"], bar_data["sigma_map"], date)
-
-            # Sell all current stock positions
-            for ticker in list(portfolio.stock_positions.keys()):
-                pos = portfolio.stock_positions[ticker]
-                px = prices.get(ticker, pos.cost_basis)
-                portfolio.sell_stock(ticker, pos.shares, px, date)
-
-            # Buy new target allocation
-            for ticker, weight in target.items():
-                if ticker == "CASH":
-                    continue
-                px = prices.get(ticker)
-                if px is None or px <= 0:
-                    continue
-                target_value = nav * weight
-                shares = int(target_value // px)
-                if shares > 0:
-                    portfolio.buy_stock(ticker, shares, px, date)
+        # Rebalance whenever the state changes or the in-state target allocation changes.
+        # This is required for State 2 ladder-buy logic, where the strategy should
+        # add QQQ exposure as drawdowns deepen even if the regime remains "Escape".
+        should_rebalance = (
+            state != self._prev_state
+            or target_signature != self._prev_target
+        )
+        if should_rebalance:
+            engine.submit_target_weights(target, reason=f"state_{state}")
 
         self._prev_state = state
+        self._prev_target = target_signature

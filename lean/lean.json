@@ -1,0 +1,8 @@
+{
+    "data-folder": "Data",
+    "organization-id": "0",
+    "job-organization-id": "0",
+    "file-database-last-update": "03/16/2026 12:42:18",
+    "data-provider": "QuantConnect.Lean.Engine.DataFeeds.DefaultDataProvider",
+    "id": "Local"
+}

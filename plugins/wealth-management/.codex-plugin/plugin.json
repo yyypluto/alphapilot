@@ -1,0 +1,35 @@
+{
+  "name": "wealth-management",
+  "version": "0.1.0",
+  "description": "Wealth management and financial advisory tools: client reviews, financial planning, portfolio analysis, and client reporting.",
+  "author": {
+    "name": "Anthropic FSI",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "wealth-management",
+    "financial-planning",
+    "advisory"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Wealth Management",
+    "shortDescription": "Advisory workflows adapted for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper exposes the upstream wealth management skills and commands in a Codex-compatible plugin layout.",
+    "developerName": "Anthropic FSI",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/anthropics/financial-services-plugins",
+    "defaultPrompt": [
+      "Prepare a client review, plan update, or rebalance summary"
+    ],
+    "screenshots": []
+  }
+}

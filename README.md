@@ -2,24 +2,54 @@
 
 > Automated Wealth Management Dashboard | **Keep Calm & DCA On**
 
-## 📦 快速开始
+## 📦 快速开始（uv 工作流，推荐）
 
-### 1. 创建虚拟环境并安装依赖
+本项目用 [uv](https://docs.astral.sh/uv/) 管理虚拟环境与依赖。一次安装，多次启动，避免 conda / venv 的环境漂移。
+
+### 1. 安装 uv（首次）
 
 ```bash
-# 创建虚拟环境
-python3 -m venv venv
+# macOS
+brew install uv
 
-# 激活虚拟环境
-source venv/bin/activate  # macOS/Linux
-# 或
-.\venv\Scripts\activate   # Windows
-
-# 安装依赖
-pip install -r requirements.txt
+# 或不依赖 Homebrew
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-### 2. 配置 API Keys
+### 2. 同步依赖
+
+在项目根目录执行：
+
+```bash
+cd /Users/xiaoye/Projects/investing
+uv sync
+```
+
+uv 会读取 `pyproject.toml`，自动创建 `.venv/` 并安装所有依赖。再次执行只会同步增量。
+
+如果需要 A 股 TickFlow 数据源（可选）：
+
+```bash
+uv sync --extra cn
+```
+
+### 3. 启动 AlphaPilot 网页
+
+```bash
+uv run streamlit run app.py
+```
+
+或显式指定端口：
+
+```bash
+uv run streamlit run app.py --server.port 8501 --server.headless true
+```
+
+打开浏览器访问：http://localhost:8501
+
+进入 **💼 我的持仓** Tab，即可看到 5 个 Folio 子页面：资产概览 / 当前持仓 / 交易流水 / 待审队列 / 知识库导出。
+
+### 4. 配置 API Keys
 
 ```bash
 # 复制配置模板
@@ -35,14 +65,50 @@ vim .streamlit/secrets.toml
   - 获取地址: https://polygon.io/dashboard/api-keys
   - 免费账户: 每分钟 5 次调用
 
-### 3. 运行应用
+### 5. CLI 工具（portfolio ledger）
+
+本地账本相关命令直接通过 `uv run` 执行：
 
 ```bash
-source venv/bin/activate
-streamlit run app.py --server.port 8501 --server.headless true
+# 初始化数据库
+uv run python -m portfolio_ledger init
+
+# 导入 Schwab 邮件
+uv run python -m portfolio_ledger import-schwab-email ./data/gmail_exports/schwab --account Schwab-9958
+
+# 导出紧凑快照供 AI / 知识库使用
+uv run python -m portfolio_ledger export-json --output ./data/portfolio_snapshot.json
 ```
 
-打开浏览器访问：http://localhost:8501
+## 启动
+
+```bash
+streamlit run app.py
+```
+
+打开浏览器访问：http://127.0.0.1:8501
+
+### 7. 测试
+
+```bash
+uv sync --group dev
+uv run python -m pytest test_portfolio_ledger.py test_market_data_cache.py test_portfolio_api.py
+```
+
+---
+
+## 🗂️ 旧版 venv 流程（已不推荐）
+
+<details>
+<summary>仅供历史参考，新环境请用 uv。</summary>
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+streamlit run app.py
+```
+</details>
 
 ---
 
@@ -130,5 +196,3 @@ streamlit run app.py --server.port 8501 --server.headless true
 ## 📝 License
 
 MIT License
-
-

@@ -1,0 +1,35 @@
+{
+  "name": "claude-in-office",
+  "version": "0.1.0",
+  "description": "Provision direct cloud access for the Claude Office add-in and generate the related deployment artifacts.",
+  "author": {
+    "name": "Anthropic",
+    "email": "support@anthropic.com",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins/tree/main/claude-in-office",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "office",
+    "microsoft-365",
+    "deployment",
+    "finance"
+  ],
+  "interface": {
+    "displayName": "Claude In Office",
+    "shortDescription": "Office add-in deployment workflow for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper exposes the upstream Claude In Office commands in a Codex-compatible plugin layout.",
+    "developerName": "Anthropic",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/anthropics/financial-services-plugins",
+    "defaultPrompt": [
+      "Set up the Claude Office add-in cloud deployment workflow"
+    ],
+    "screenshots": []
+  }
+}

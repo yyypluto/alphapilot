@@ -1,0 +1,37 @@
+{
+  "name": "lseg",
+  "version": "1.0.0",
+  "description": "Price bonds, analyze yield curves, evaluate FX carry trades, value options, and build macro dashboards using LSEG financial data and analytics.",
+  "author": {
+    "name": "LSEG",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins/tree/main/partner-built/lseg",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "lseg",
+    "fixed-income",
+    "fx",
+    "macro"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "LSEG",
+    "shortDescription": "LSEG financial analytics workflows for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper exposes the partner-built LSEG skills, commands, and MCP configuration in a Codex-compatible plugin layout.",
+    "developerName": "LSEG",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://www.lseg.com/",
+    "defaultPrompt": [
+      "Use LSEG data to analyze rates, FX, equities, or macro setups"
+    ],
+    "screenshots": []
+  }
+}

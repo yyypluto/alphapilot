@@ -16,17 +16,49 @@ build/
 # ──────────────────────────────────────────────
 # Frontend (React/Vite)
 # ──────────────────────────────────────────────
+node_modules/
 frontend/node_modules/
 frontend/dist/
+apps/portfolio-web/node_modules/
+apps/portfolio-web/dist/
 
 # ──────────────────────────────────────────────
 # Data & Output (generated at runtime)
 # ──────────────────────────────────────────────
 backtesting/data/
 backtesting/output/
+data/gmail_exports/
+data/portfolio_exports/
 *.db
+*.db-shm
+*.db-wal
 *.csv
+*.xlsx
 *.png
+
+# ──────────────────────────────────────────────
+# Portfolio exports and snapshots
+# ──────────────────────────────────────────────
+exports/
+snapshots/
+*.bak
+*.snapshot
+
+# ──────────────────────────────────────────────
+# Report drafts
+# ──────────────────────────────────────────────
+*-draft.*
+
+# ──────────────────────────────────────────────
+# AI/Codex temporary files
+# ──────────────────────────────────────────────
+.codex_tmp/
+
+# ──────────────────────────────────────────────
+# Testing
+# ──────────────────────────────────────────────
+.pytest_cache/
+test_data.py
 
 # ──────────────────────────────────────────────
 # Archive (deprecated code)
@@ -53,5 +85,10 @@ kimi_agent/
 # Misc
 # ──────────────────────────────────────────────
 *.log
-.pytest_cache/
-test_data.py
+
+# ──────────────────────────────────────────────
+# LEAN local runtime artifacts
+# ──────────────────────────────────────────────
+lean/backtests/
+lean/Data/
+lean/storage/

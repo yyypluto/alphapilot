@@ -1,4 +1,9 @@
+import logging
+import os
+import re
+import tempfile
 import time
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -7,6 +12,107 @@ import streamlit as st
 import yfinance as yf
 
 from config import REQUEST_TIMEOUT, YAHOO_USER_AGENT
+
+
+logger = logging.getLogger(__name__)
+_RETRY_DELAYS_SECONDS = (0.25, 0.75)
+_FAILED_REFRESH_TTL_SECONDS = 300
+_OHLCV_COLUMNS = ["Open", "High", "Low", "Close", "Volume"]
+MARKET_DATA_CACHE_DIR = Path(__file__).resolve().parent / "data" / "market_data_cache"
+_FAILED_REFRESH_CACHE: Dict[Tuple[str, str], float] = {}
+
+
+class MarketDataUnavailable(RuntimeError):
+    """Raised so Streamlit does not cache a failed ticker lookup."""
+
+
+def _market_data_cache_path(ticker: str, period: str) -> Path:
+    safe_ticker = re.sub(r"[^A-Za-z0-9_.-]+", "_", ticker).strip("_")
+    safe_period = re.sub(r"[^A-Za-z0-9_.-]+", "_", period).strip("_")
+    return Path(MARKET_DATA_CACHE_DIR) / f"{safe_ticker}_{safe_period}.csv"
+
+
+def save_market_data_cache(ticker: str, period: str, frame: pd.DataFrame) -> None:
+    """Persist one ticker snapshot with an atomic same-directory CSV replace."""
+    if frame is None or frame.empty:
+        return
+
+    cache_path = _market_data_cache_path(ticker, period)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{cache_path.stem}.",
+        suffix=".tmp.csv",
+        dir=cache_path.parent,
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", newline="") as handle:
+            frame.to_csv(handle, index=True, index_label=frame.index.name or "Date")
+        os.replace(tmp_path, cache_path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
+
+
+def _load_market_data_cache(ticker: str, period: str) -> Optional[pd.DataFrame]:
+    cache_path = _market_data_cache_path(ticker, period)
+    if not cache_path.exists():
+        return None
+
+    try:
+        df = pd.read_csv(cache_path, index_col=0, parse_dates=True)
+    except Exception as exc:
+        logger.warning("Market data cache read failed for %s: %s", ticker, type(exc).__name__)
+        return None
+
+    if df.empty or "Close" not in df.columns:
+        return None
+
+    df.index.name = "Date"
+    available_cols = [column for column in _OHLCV_COLUMNS if column in df.columns]
+    if "Close" not in available_cols:
+        return None
+    return df.loc[:, ~df.columns.duplicated()]
+
+
+def _refresh_failure_cache_key(ticker: str, period: str) -> Tuple[str, str]:
+    return ticker, period
+
+
+def _recent_refresh_failure(ticker: str, period: str) -> bool:
+    expires_at = _FAILED_REFRESH_CACHE.get(_refresh_failure_cache_key(ticker, period))
+    if expires_at is None:
+        return False
+    if expires_at <= time.time():
+        _FAILED_REFRESH_CACHE.pop(_refresh_failure_cache_key(ticker, period), None)
+        return False
+    return True
+
+
+def _record_refresh_failure(ticker: str, period: str) -> None:
+    _FAILED_REFRESH_CACHE[_refresh_failure_cache_key(ticker, period)] = (
+        time.time() + _FAILED_REFRESH_TTL_SECONDS
+    )
+
+
+def _clear_refresh_failure(ticker: str, period: str) -> None:
+    _FAILED_REFRESH_CACHE.pop(_refresh_failure_cache_key(ticker, period), None)
+
+
+def load_cached_stock_data(tickers: List[str], period: str = "2y") -> Dict[str, pd.DataFrame]:
+    """Load available ticker snapshots from disk without network access."""
+    data: Dict[str, pd.DataFrame] = {}
+    for ticker in dict.fromkeys(tickers):
+        df = _load_market_data_cache(ticker, period)
+        if df is None and ticker == "^VIX" and period == "2y":
+            df = _load_market_data_cache(ticker, "6mo")
+        if df is not None and not df.empty:
+            data[ticker] = _compute_indicators(df.copy())
+    return data
 
 
 def _get_yahoo_session() -> requests.Session:
@@ -25,7 +131,9 @@ def _get_yahoo_crumb(session: requests.Session) -> Optional[str]:
         )
         if resp.status_code == 200:
             return resp.text.strip()
-    except Exception:
+        logger.warning("Yahoo crumb request failed with HTTP %s", resp.status_code)
+    except Exception as exc:
+        logger.warning("Yahoo crumb request failed: %s", type(exc).__name__)
         return None
     return None
 
@@ -43,53 +151,94 @@ def _fetch_from_yahoo_chart_api(
         "interval": "1d",
         "includePrePost": "false",
     }
-    if crumb:
-        params["crumb"] = crumb
+    active_crumb = crumb
+    if active_crumb:
+        params["crumb"] = active_crumb
 
-    try:
-        response = session.get(url, params=params, timeout=REQUEST_TIMEOUT)
-        if response.status_code == 429 and crumb is None:
-            crumb = _get_yahoo_crumb(session)
-            if crumb:
-                params["crumb"] = crumb
-                response = session.get(url, params=params, timeout=REQUEST_TIMEOUT)
+    for attempt in range(len(_RETRY_DELAYS_SECONDS) + 1):
+        try:
+            response = session.get(url, params=params, timeout=REQUEST_TIMEOUT)
+            if response.status_code == 200:
+                data = response.json()
+                result = data["chart"]["result"][0]
+                timestamps = result["timestamp"]
+                quote = result["indicators"]["quote"][0]
+                df = pd.DataFrame(
+                    {
+                        "Open": quote["open"],
+                        "High": quote["high"],
+                        "Low": quote["low"],
+                        "Close": quote["close"],
+                        "Volume": quote["volume"],
+                    },
+                    index=pd.to_datetime(timestamps, unit="s"),
+                )
+                df.index.name = "Date"
+                return df.dropna(subset=["Close"])
 
-        if response.status_code == 200:
-            data = response.json()
-            result = data["chart"]["result"][0]
-
-            timestamps = result["timestamp"]
-            quote = result["indicators"]["quote"][0]
-
-            df = pd.DataFrame(
-                {
-                    "Open": quote["open"],
-                    "High": quote["high"],
-                    "Low": quote["low"],
-                    "Close": quote["close"],
-                    "Volume": quote["volume"],
-                },
-                index=pd.to_datetime(timestamps, unit="s"),
+            logger.warning(
+                "Yahoo chart request failed for %s with HTTP %s (attempt %s)",
+                ticker,
+                response.status_code,
+                attempt + 1,
+            )
+            if response.status_code == 429 and active_crumb is None:
+                active_crumb = _get_yahoo_crumb(session)
+                if active_crumb:
+                    params["crumb"] = active_crumb
+                    continue
+        except Exception as exc:
+            logger.warning(
+                "Yahoo chart request failed for %s: %s (attempt %s)",
+                ticker,
+                type(exc).__name__,
+                attempt + 1,
             )
 
-            df.index.name = "Date"
-            return df.dropna(subset=["Close"])
-    except Exception:
-        return None
+        if attempt < len(_RETRY_DELAYS_SECONDS):
+            time.sleep(_RETRY_DELAYS_SECONDS[attempt])
     return None
 
 
 def _fetch_from_yfinance(ticker: str, period: str = "2y") -> Optional[pd.DataFrame]:
     """Fallback to yfinance which handles cookies/crumb internally."""
-    try:
-        df = yf.download(ticker, period=period, interval="1d", progress=False, auto_adjust=False)
-        if df is None or df.empty:
-            return None
-        df.index.name = "Date"
-        df = df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
-        return df
-    except Exception:
-        return None
+    for attempt in range(len(_RETRY_DELAYS_SECONDS) + 1):
+        try:
+            df = yf.download(
+                ticker,
+                period=period,
+                interval="1d",
+                progress=False,
+                auto_adjust=False,
+                multi_level_index=False,
+            )
+            if df is not None and not df.empty:
+                if isinstance(df.columns, pd.MultiIndex):
+                    level_zero = df.columns.get_level_values(0)
+                    level_last = df.columns.get_level_values(-1)
+                    df = df.copy()
+                    if set(_OHLCV_COLUMNS).issubset(set(level_zero)):
+                        df.columns = level_zero
+                    elif set(_OHLCV_COLUMNS).issubset(set(level_last)):
+                        df.columns = level_last
+
+                if set(_OHLCV_COLUMNS).issubset(df.columns):
+                    df = df.loc[:, ~df.columns.duplicated()]
+                    df.index.name = "Date"
+                    return df[_OHLCV_COLUMNS].dropna(subset=["Close"])
+
+                logger.warning("yfinance returned unexpected columns for %s", ticker)
+        except Exception as exc:
+            logger.warning(
+                "yfinance request failed for %s: %s (attempt %s)",
+                ticker,
+                type(exc).__name__,
+                attempt + 1,
+            )
+
+        if attempt < len(_RETRY_DELAYS_SECONDS):
+            time.sleep(_RETRY_DELAYS_SECONDS[attempt])
+    return None
 
 
 def _compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
@@ -117,36 +266,64 @@ def _compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-@st.cache_data(ttl=3600)
-def get_stock_data(tickers: List[str], period: str = "2y") -> Dict[str, pd.DataFrame]:
-    """
-    Fetch historical data for a list of tickers.
-    Tries Yahoo Chart API with crumb, then falls back to yfinance.
-    """
-    data: Dict[str, pd.DataFrame] = {}
+@st.cache_data(ttl=3600, show_spinner=False)
+def _get_cached_stock_data_for_ticker(ticker: str, period: str) -> pd.DataFrame:
+    cached = _load_market_data_cache(ticker, period)
+    if cached is None or cached.empty:
+        raise MarketDataUnavailable(ticker)
+    return _compute_indicators(cached.copy())
+
+
+def _refresh_stock_data_for_ticker(ticker: str, period: str) -> pd.DataFrame:
+    if _recent_refresh_failure(ticker, period):
+        raise MarketDataUnavailable(ticker)
+
     session = _get_yahoo_session()
-    crumb: Optional[str] = None
+    df = _fetch_from_yahoo_chart_api(ticker, period, session=session)
+    if df is None or df.empty:
+        df = _fetch_from_yfinance(ticker, period)
+    if df is None or df.empty:
+        _record_refresh_failure(ticker, period)
+        raise MarketDataUnavailable(ticker)
+    save_market_data_cache(ticker, period, df)
+    _clear_refresh_failure(ticker, period)
+    _get_cached_stock_data_for_ticker.clear()
+    return _compute_indicators(df.copy())
 
-    for ticker in tickers:
+
+def _get_stock_data_for_ticker(ticker: str, period: str, force_refresh: bool = False) -> pd.DataFrame:
+    """Read the local snapshot by default; explicit refresh always reaches providers."""
+    if force_refresh:
+        return _refresh_stock_data_for_ticker(ticker, period)
+    return _get_cached_stock_data_for_ticker(ticker, period)
+
+
+def _clear_stock_data_caches() -> None:
+    _get_cached_stock_data_for_ticker.clear()
+    _FAILED_REFRESH_CACHE.clear()
+
+
+_get_stock_data_for_ticker.clear = _clear_stock_data_caches
+
+
+def get_stock_data(
+    tickers: List[str], period: str = "2y", force_refresh: bool = False
+) -> Dict[str, pd.DataFrame]:
+    """Fetch tickers independently so a transient failure is retried next run."""
+    data: Dict[str, pd.DataFrame] = {}
+    failed: List[str] = []
+
+    for ticker in dict.fromkeys(tickers):
         try:
-            df = _fetch_from_yahoo_chart_api(ticker, period, session=session, crumb=crumb)
-            if df is None and crumb is None:
-                crumb = _get_yahoo_crumb(session)
-                if crumb:
-                    df = _fetch_from_yahoo_chart_api(ticker, period, session=session, crumb=crumb)
+            data[ticker] = _get_stock_data_for_ticker(ticker, period, force_refresh=force_refresh)
+        except MarketDataUnavailable:
+            failed.append(ticker)
+        except Exception as exc:
+            failed.append(ticker)
+            logger.warning("Market data processing failed for %s: %s", ticker, type(exc).__name__)
 
-            if df is None or df.empty:
-                df = _fetch_from_yfinance(ticker, period)
-
-            if df is not None and not df.empty:
-                df = _compute_indicators(df)
-                data[ticker] = df
-            else:
-                st.warning(f"{ticker} 数据获取失败（API 被限流或网络问题），请稍后重试或刷新")
-        except Exception as e:
-            st.warning(f"获取 {ticker} 数据时出错: {e}")
-
-        time.sleep(0.3)  # Avoid rate limiting
+    if failed:
+        st.warning(f"以下标的暂时获取失败，刷新时会自动重试：{', '.join(failed)}")
 
     return data
 

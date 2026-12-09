@@ -70,17 +70,20 @@ def sharpe_ratio(
 def sortino_ratio(
     equity: pd.Series, rfr: float = 0.04, periods_per_year: int = 252
 ) -> float:
-    """Annualized Sortino Ratio (downside deviation only)."""
+    """Annualized Sortino Ratio using downside semi-deviation below daily RFR."""
     if len(equity) < 2:
         return 0.0
     daily_returns = equity.pct_change().dropna()
+    if daily_returns.empty:
+        return 0.0
     daily_rfr = rfr / periods_per_year
     excess = daily_returns - daily_rfr
-    downside = excess[excess < 0]
-    if len(downside) == 0 or downside.std() == 0:
+    downside_diff = np.minimum(excess.to_numpy(dtype=float), 0.0)
+    downside_dev = float(np.sqrt(np.mean(downside_diff ** 2)))
+    if downside_dev == 0.0:
         return float("inf") if excess.mean() > 0 else 0.0
     return float(
-        np.sqrt(periods_per_year) * excess.mean() / downside.std()
+        np.sqrt(periods_per_year) * excess.mean() / downside_dev
     )
 
 
@@ -148,6 +151,8 @@ def compute_metrics(
     trades: Optional[list] = None,
     rfr: float = 0.04,
     benchmark: Optional[pd.Series] = None,
+    portfolio: Optional[object] = None,
+    execution_meta: Optional[Dict] = None,
 ) -> Dict:
     """
     Compute a full metrics report.
@@ -172,6 +177,34 @@ def compute_metrics(
         report["avg_win"] = avg_w
         report["avg_loss"] = avg_l
         report["total_trades"] = len([t for t in trades if t.pnl != 0])
+        report["total_orders"] = len(trades)
+
+    if portfolio is not None:
+        total_commission = float(getattr(portfolio, "total_commission", 0.0))
+        total_slippage = float(getattr(portfolio, "total_slippage", 0.0))
+        total_interest = float(getattr(portfolio, "total_interest_earned", 0.0))
+        total_notional = float(getattr(portfolio, "total_traded_notional", 0.0))
+        rebalance_count = int(getattr(portfolio, "rebalance_count", 0))
+
+        avg_nav = float(equity.mean()) if not equity.empty else 0.0
+        n_days = (equity.index[-1] - equity.index[0]).days if len(equity) >= 2 else 0
+        years = n_days / 365.25 if n_days > 0 else 0.0
+        annual_turnover = (
+            total_notional / avg_nav / years
+            if avg_nav > 0 and years > 0
+            else 0.0
+        )
+
+        report["total_commission"] = total_commission
+        report["total_slippage"] = total_slippage
+        report["total_friction_cost"] = total_commission + total_slippage
+        report["total_interest_earned"] = total_interest
+        report["total_traded_notional"] = total_notional
+        report["annual_turnover"] = annual_turnover
+        report["rebalance_count"] = rebalance_count
+
+    if execution_meta:
+        report.update(execution_meta)
 
     if benchmark is not None and not benchmark.empty:
         report["benchmark_total_return"] = total_return(benchmark)
@@ -206,6 +239,24 @@ def format_report(metrics: Dict, strategy_name: str = "Strategy") -> str:
         lines.append(f"  平均盈利:    ${metrics.get('avg_win', 0):>10,.0f}")
         lines.append(f"  平均亏损:    ${metrics.get('avg_loss', 0):>10,.0f}")
         lines.append(f"  总交易数:    {metrics.get('total_trades', 0):>10d}")
+
+    if "execution_timing" in metrics or "total_friction_cost" in metrics:
+        lines.append(f"\n  {'─'*40}")
+        lines.append(f"  执行与成本审计:")
+        if "execution_timing" in metrics:
+            source = metrics.get("execution_price_source", "close")
+            lines.append(f"  成交口径:    {metrics['execution_timing']} ({source})")
+        if "annual_turnover" in metrics:
+            lines.append(f"  年均单边换手:{metrics.get('annual_turnover', 0):>9.2f}x")
+        if "rebalance_count" in metrics:
+            lines.append(f"  调仓次数:    {metrics.get('rebalance_count', 0):>10d}")
+        if "total_friction_cost" in metrics:
+            lines.append(
+                f"  累计摩擦损耗:${metrics.get('total_friction_cost', 0):>10,.0f}"
+                f" (滑点 ${metrics.get('total_slippage', 0):,.0f} / 佣金 ${metrics.get('total_commission', 0):,.0f})"
+            )
+        if "total_interest_earned" in metrics:
+            lines.append(f"  现金累计利息:${metrics.get('total_interest_earned', 0):>10,.0f}")
 
     if "benchmark_total_return" in metrics:
         lines.append(f"\n  {'─'*40}")

@@ -1,0 +1,37 @@
+{
+  "name": "investment-banking",
+  "version": "0.2.0",
+  "description": "Investment banking productivity tools: client and market insights, deck creation, financial analysis, and transaction management.",
+  "author": {
+    "name": "Anthropic",
+    "url": "https://github.com/anthropics/financial-services-plugins"
+  },
+  "homepage": "https://github.com/anthropics/financial-services-plugins",
+  "repository": "https://github.com/anthropics/financial-services-plugins",
+  "license": "Apache-2.0",
+  "keywords": [
+    "finance",
+    "investment-banking",
+    "m-and-a",
+    "pitchbook",
+    "cim"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Investment Banking",
+    "shortDescription": "IB workflows adapted for Codex",
+    "longDescription": "Adapted from Anthropic's financial-services-plugins repository. This wrapper keeps the upstream investment banking skills, commands, and MCP config in a Codex-compatible plugin layout.",
+    "developerName": "Anthropic",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/anthropics/financial-services-plugins",
+    "defaultPrompt": [
+      "Draft a CIM outline, buyer list, or live deal workstream"
+    ],
+    "screenshots": []
+  }
+}
